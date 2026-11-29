@@ -48,6 +48,19 @@ export class PartStream {
     });
   }
 
+  /** Opens one already-complete structured part. */
+  part(data: PartData): void {
+    this.output = true;
+    this.#enqueue((id) => {
+      this.#closeText("complete");
+      this.#store.messages.openPart(id, data).close("complete");
+    });
+  }
+
+  async flush(): Promise<void> {
+    await this.#queue;
+  }
+
   notice(level: "info" | "warn" | "error", text: string): void {
     this.#enqueue((id) => {
       this.#closeText("complete");

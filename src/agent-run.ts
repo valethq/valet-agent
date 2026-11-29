@@ -5,6 +5,7 @@ import { historyNote } from "./history";
 import { runOptions } from "./catalog";
 import type { ModelRef } from "./model";
 import type { Outcome, RunCtx } from "./run-types";
+import { legacyPermissionResponse } from "./interactions";
 import { emitToolCall } from "./tools";
 
 /** Runs one agent turn with the session's tools bound to this run. */
@@ -82,8 +83,39 @@ async function promptAgent(
         case "permission": {
           const { callId, title } = ev.request;
           const gate = await emitToolCall(ctx, rc, { callId, name: title, input: { title } });
-          ev.respond(!gate.cancelled);
-          if (gate.cancelled) rc.parts.update(callId, { status: "denied" });
+          if (gate.cancelled) {
+            ev.respond(false);
+            rc.parts.update(callId, { status: "denied" });
+            break;
+          }
+          env.interactions.create(
+            rc,
+            {
+              kind: "permission",
+              title,
+              summary: title,
+              callId,
+              detail: { title },
+            },
+            (response) => ev.respond(legacyPermissionResponse(response)),
+          );
+          break;
+        }
+        case "interaction": {
+          // Policy and tool-role gates run before a user is asked; a denial is final and never answerable.
+          if (ev.request.kind === "permission") {
+            const callId = ev.request.callId ?? ev.request.id ?? crypto.randomUUID();
+            const gate = await emitToolCall(ctx, rc, {
+              callId,
+              name: ev.request.title,
+              input: ev.request.detail ?? { title: ev.request.title },
+            });
+            if (gate.cancelled) {
+              rc.parts.update(callId, { status: "denied" });
+              break;
+            }
+          }
+          env.interactions.create(rc, ev.request, ev.respond);
           break;
         }
         case "usage":

@@ -2,21 +2,6 @@ import type { InferenceProvider, ModelInfo, ModelRef } from "@valethq/sdk";
 import type { AgentCtx } from "./env";
 
 /** One row of valet-agent's `models` config: an override of a listed model, a custom model, or ("*") a provider default. */
-export interface CatalogRow {
-  provider: string;
-  /** Model id, or "*" for the provider's models that have no row of their own. */
-  id: string;
-  show?: boolean;
-  name?: string;
-  contextWindow?: number;
-  maxOutputTokens?: number;
-  efforts?: string[];
-  defaultEffort?: string;
-  fast?: boolean;
-  /** Not in the provider's list; its id is passed to the provider as is. */
-  custom?: boolean;
-}
-
 export interface CatalogModel extends ModelInfo {
   /** In pickers. */
   show: boolean;
@@ -32,6 +17,21 @@ export interface CatalogProvider {
   icon?: string;
   error?: string;
   models: CatalogModel[];
+}
+
+export interface CatalogRow {
+  provider: string;
+  /** Model id, or "*" for the provider's models that have no row of their own. */
+  id: string;
+  show?: boolean;
+  name?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  efforts?: string[];
+  defaultEffort?: string;
+  fast?: boolean;
+  /** Not in the provider's list; its id is passed to the provider as is. */
+  custom?: boolean;
 }
 
 const CUSTOM_DEFAULTS = { contextWindow: 128_000, maxOutputTokens: 32_000 } as const;
