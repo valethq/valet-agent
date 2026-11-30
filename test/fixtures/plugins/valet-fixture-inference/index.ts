@@ -173,6 +173,32 @@ export default definePlugin({
     ctx.scopes.provide(
       "inference",
       {
+        id: "other-agent",
+        kind: "agent",
+        label: "Other agent",
+        icon: "terminal",
+        listModels: async () => models,
+        async open(opts) {
+          return {
+            resumeId: opts.resumeId ?? `other-${opts.sessionId}`,
+            async *prompt(input): AsyncIterable<AgentEvent> {
+              log.push({ op: "other-prompt", text: textOf(input.content), preamble: input.preamble ?? null });
+              yield { type: "tool-start", callId: "other-call", name: "shell", input: { cmd: "pwd" } };
+              yield { type: "tool-end", callId: "other-call", status: "done", output: "/workspace" };
+              yield { type: "reasoning-delta", text: "other private reasoning" };
+              yield { type: "text-delta", text: "other assistant reply" };
+              yield { type: "finish", reason: "stop" };
+            },
+            async close() {},
+          };
+        },
+      },
+      { key: "other-agent" },
+    );
+
+    ctx.scopes.provide(
+      "inference",
+      {
         id: "fake-model",
         kind: "model",
         label: "Fake model",

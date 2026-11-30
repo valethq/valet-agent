@@ -103,6 +103,7 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
   store.runs.update(run.id, { status: "running" });
 
   const used: { value?: ModelRef } = {};
+  let replySeq: number | undefined;
   let createError = "assistant message was cancelled";
   const parts = new PartStream(store, () =>
     store.messages
@@ -120,6 +121,7 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
             if (res.cancelReason) createError = res.cancelReason;
             return undefined;
           }
+          replySeq = res.message.seq;
           return res.message.id;
         },
         (error) => {
@@ -190,6 +192,7 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
       return;
     }
     await store.messages.complete(messageId, ended.message);
+    if (outcome.status !== "error" && replySeq !== undefined) outcome.checkpoint?.(replySeq);
     if (store.runs.get(run.id)?.status === "running") {
       store.runs.update(run.id, {
         status: ended.run,

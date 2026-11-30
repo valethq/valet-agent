@@ -94,6 +94,45 @@ describe("agent kind", () => {
     });
   });
 
+  test("resumes a native session with only the turns handled by another harness", async () => {
+    const id = await newSession(agent());
+    const path = `/api/core/sessions/${id}`;
+    const select = async (provider: string) => {
+      const res = await k.api(path, {
+        method: "PATCH",
+        body: { settings: { model: { provider, model: "m1" } } },
+      });
+      expect(res.status).toBe(200);
+    };
+    await send(id, "tools in the original harness");
+    await done(id, 1);
+    await select("other-agent");
+    await send(id, "continue in the other harness");
+    await done(id, 2);
+    const first = (await log()).filter((item) => item.op === "other-prompt").at(-1);
+    expect(first?.preamble).toBe("PREAMBLE");
+    expect(first?.text).toContain('[tool shell {"cmd":"ls"}: out]');
+
+    await select("fake-agent");
+    await send(id, "switch back to the original harness");
+    await done(id, 3);
+    const events = await log();
+    expect(events.filter((item) => item.op === "open").at(-1)?.resumeId).toBe(`remote-${id}`);
+    const resumed = events.filter((item) => item.op === "prompt").at(-1);
+    expect(resumed?.preamble).toBeNull();
+    expect(resumed?.text).toContain("continue in the other harness");
+    expect(resumed?.text).toContain('[tool shell {"cmd":"pwd"}: /workspace]');
+    expect(resumed?.text).toContain("other assistant reply");
+    expect(resumed?.text).not.toContain("other private reasoning");
+    expect(resumed?.text).not.toContain("tools in the original harness");
+
+    await send(id, "stay in the original harness");
+    await done(id, 4);
+    expect((await log()).filter((item) => item.op === "prompt").at(-1)?.text).toBe(
+      "stay in the original harness",
+    );
+  });
+
   test("tool events become one tool-call part updated in place", async () => {
     const id = await newSession(agent());
     await send(id, "tools please");
@@ -404,15 +443,21 @@ describe("http", () => {
     const kinds = Object.fromEntries(
       body.providers.map((p: { provider: string; kind: string }) => [p.provider, p.kind]),
     );
-    expect(kinds).toEqual({ "fake-agent": "agent", "fake-model": "model", "fake-bad": "model" });
+    expect(kinds).toEqual({
+      "fake-agent": "agent",
+      "other-agent": "agent",
+      "fake-model": "model",
+      "fake-bad": "model",
+    });
     expect(body.providers[0].models.map((m: { id: string; show: boolean }) => [m.id, m.show])).toEqual([
       ["m1", true],
       ["m2", true],
       ["m3", false],
     ]);
     expect(body.providers[0]).toMatchObject({ label: "Fake agent", icon: "cursor" });
-    expect(body.providers[1].label).toBe("Fake model");
-    expect("icon" in body.providers[1]).toBe(false);
+    const modelProvider = body.providers.find((item: { provider: string }) => item.provider === "fake-model");
+    expect(modelProvider.label).toBe("Fake model");
+    expect("icon" in modelProvider).toBe(false);
     expect((await fetch(`${k.base}/plugins/valet-agent/models`)).status).toBe(401);
   });
 

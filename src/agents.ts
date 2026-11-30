@@ -8,6 +8,8 @@ export interface AgentEntry {
   options: ModelOptions;
   session: AgentSession;
   needsPreamble: boolean;
+  historyResumeId: string;
+  historyThrough?: number;
   notedCompactions: number;
 }
 
@@ -45,9 +47,10 @@ export class AgentSessions {
     }
     await this.drop(sessionId);
     const state = this.#ctx.store.sessions.get(sessionId)?.providerState[provider.id] as
-      | { resumeId?: string }
+      | { resumeId?: string; historyThrough?: number }
       | undefined;
-    const resumeId = reseed ? undefined : state?.resumeId;
+    // spec-gap: a legacy resume id has no reliable history position, so rebuild that thread once.
+    const resumeId = reseed || state?.historyThrough === undefined ? undefined : state.resumeId;
     const session = await provider.open({
       sessionId,
       cwd,
@@ -57,17 +60,34 @@ export class AgentSessions {
       tools: this.#tools.surface(sessionId),
       signal: this.#ctx.signal,
     });
-    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, { resumeId: session.resumeId });
+    const resumed = session.resumeId === resumeId;
+    const historyThrough = resumed ? state?.historyThrough : undefined;
+    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, {
+      resumeId: session.resumeId,
+      historyThrough,
+    });
     const entry = {
       providerId: provider.id,
       model,
       options,
       session,
-      needsPreamble: session.resumeId !== resumeId,
+      needsPreamble: !resumed,
+      historyResumeId: session.resumeId,
+      historyThrough,
       notedCompactions: 0,
     };
     this.#entries.set(sessionId, entry);
     return entry;
+  }
+
+  checkpoint(sessionId: string, entry: AgentEntry, through: number | undefined): void {
+    const resumeId = entry.session.resumeId;
+    entry.historyResumeId = resumeId;
+    entry.historyThrough = through;
+    this.#ctx.store.sessions.setProviderState(sessionId, entry.providerId, {
+      resumeId,
+      historyThrough: through,
+    });
   }
 
   async drop(sessionId: string): Promise<void> {

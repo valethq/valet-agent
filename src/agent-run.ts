@@ -33,25 +33,46 @@ async function promptAgent(
 ): Promise<Outcome> {
   const { ctx } = env;
   const entry = await env.agents.acquire(provider, rc.sessionId, rc.cwd, cand.model, runOptions(cand, info));
-  const preamble = entry.needsPreamble
-    ? await ctx.scopes.get("context").preamble({
-        sessionId: rc.sessionId,
-        role: rc.role,
-        model: { id: info.id, contextWindow: info.contextWindow || undefined },
-      })
-    : undefined;
+  const context = ctx.scopes.get("context");
+  const replaced = entry.historyResumeId !== entry.session.resumeId;
+  const preamble =
+    entry.needsPreamble || replaced
+      ? await context.preamble({
+          sessionId: rc.sessionId,
+          role: rc.role,
+          model: { id: info.id, contextWindow: info.contextWindow || undefined },
+        })
+      : undefined;
   const compactions = harnessCompactions(rc.store, rc.sessionId);
   const note = compactions.length > entry.notedCompactions;
-  const history = entry.needsPreamble ? historyNote(rc.store, rc.sessionId, rc.triggerSeq) : undefined;
-  const content = [
-    ...(history ? [history] : []),
-    ...(note ? [compactionNote(compactions)] : []),
-    ...rc.content,
-  ];
+  const through = replaced ? undefined : entry.historyThrough;
+  let handoffPending = false;
+  const buildContent = async (position: number | undefined) => {
+    const history = await historyNote(
+      rc.store,
+      rc.sessionId,
+      rc.triggerSeq,
+      position,
+      context.handoff,
+      rc.runId,
+    );
+    if (history && through !== undefined && !handoffPending) {
+      // An interrupted restore may already have reached the native thread. Rebuild after an unconfirmed restore.
+      env.agents.checkpoint(rc.sessionId, entry, undefined);
+      handoffPending = true;
+    }
+    return [...(history ? [history] : []), ...(note ? [compactionNote(compactions)] : []), ...rc.content];
+  };
+  const content = await buildContent(through);
   if (note) entry.notedCompactions = compactions.length;
-  const input = { content, ...(preamble ? { preamble } : {}) };
+  const input = {
+    content,
+    ...(preamble ? { preamble } : {}),
+    ...(through === undefined ? {} : { reseed: () => buildContent(undefined) }),
+  };
   const recorder = new CompactionRecorder(ctx, rc.sessionId, provider.label);
   let finishCancelled = false;
+  const checkpoint = (seq: number) => env.agents.checkpoint(rc.sessionId, entry, seq);
   try {
     for await (const ev of entry.session.prompt(input, rc.signal)) {
       entry.needsPreamble = false;
@@ -136,13 +157,19 @@ async function promptAgent(
           break;
         case "finish":
           finishCancelled = ev.reason === "cancelled";
-          if (rc.signal.aborted || ev.reason === "cancelled") return { status: "cancelled" };
+          if (rc.signal.aborted || ev.reason === "cancelled") {
+            if (handoffPending && !rc.parts.output) await env.agents.drop(rc.sessionId);
+            return { status: "cancelled", ...(rc.parts.output ? { checkpoint } : {}) };
+          }
           if (ev.reason === "error") return { status: "error", error: ev.error ?? "agent error" };
-          return { status: "stop" };
+          return { status: "stop", checkpoint };
       }
     }
     // spec-gap: an agent prompt that ends with no finish event is an error unless the run was aborted.
-    if (rc.signal.aborted) return { status: "cancelled" };
+    if (rc.signal.aborted) {
+      if (handoffPending) await env.agents.drop(rc.sessionId);
+      return { status: "cancelled" };
+    }
     return { status: "error", error: "agent stream ended without a finish event" };
   } finally {
     await recorder.end(

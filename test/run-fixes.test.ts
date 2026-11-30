@@ -469,7 +469,7 @@ describe("agent run", () => {
     const { run } = setupAgent(async function* () {
       yield { type: "finish", reason: "stop" };
     });
-    expect(await run()).toEqual({ status: "stop" });
+    expect(await run()).toMatchObject({ status: "stop", checkpoint: expect.any(Function) });
   });
 
   test("a finish error is still an error", async () => {
@@ -509,7 +509,7 @@ describe("agent run", () => {
       yield { type: "compaction-end", status: "completed" };
       yield { type: "finish", reason: "stop" };
     });
-    expect(await run()).toEqual({ status: "stop" });
+    expect(await run()).toMatchObject({ status: "stop", checkpoint: expect.any(Function) });
     expect(chat[0]).toMatchObject({ status: "completed" });
     expect(ends).toEqual([{ status: "completed" }]);
   });
