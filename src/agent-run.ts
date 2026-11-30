@@ -118,6 +118,9 @@ async function promptAgent(
           env.interactions.create(rc, ev.request, ev.respond);
           break;
         }
+        case "async-question":
+          env.interactions.createAsync(rc, ev.request, ev.steer);
+          break;
         case "usage":
           rc.usage(ev);
           break;

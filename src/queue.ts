@@ -1,3 +1,4 @@
+import { type Caller, type Message, ServiceDeniedError } from "@valethq/sdk";
 import type { Env } from "./env";
 import { type Active, execute, type Job } from "./runner";
 
@@ -17,11 +18,42 @@ export class RunQueue {
   readonly #env: Env;
   readonly #queues = new Map<string, SessionQueue>();
   readonly #listeners = new Set<(f: Finished) => void>();
+  readonly #replyCallers = new Map<string, Caller>();
   /** Sessions with a compaction in flight; their pending jobs wait for it. */
   readonly #compacting = new Map<string, Promise<void>>();
 
   constructor(env: Env) {
     this.#env = env;
+  }
+
+  async postReply(
+    sessionId: string,
+    text: string,
+    caller: Caller & { actor: NonNullable<Caller["actor"]> },
+  ): Promise<void> {
+    // Keep the delegated credential and caps available to the message.create hook.
+    const id = crypto.randomUUID();
+    this.#replyCallers.set(id, caller);
+    try {
+      const result = await this.#env.ctx.store.as({ principalId: caller.actor.principalId }).messages.create({
+        sessionId,
+        role: "user",
+        authorPrincipalId: caller.actor.principalId,
+        delivery: "queue",
+        meta: { asyncQuestionReply: id },
+        parts: [{ type: "text", text }],
+      });
+      if ("cancelled" in result) throw new ServiceDeniedError(result.cancelReason ?? "answer was denied");
+    } finally {
+      this.#replyCallers.delete(id);
+    }
+  }
+
+  replyCaller(message: Message, writer: Caller): Caller {
+    if (writer.plugin !== this.#env.ctx.plugin.id) return writer;
+    const id = message.meta.asyncQuestionReply;
+    const caller = typeof id === "string" ? this.#replyCallers.get(id) : undefined;
+    return caller?.actor && caller.actor.principalId === message.authorPrincipalId ? caller : writer;
   }
 
   enqueue(job: Job): void {

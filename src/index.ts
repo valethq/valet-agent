@@ -52,7 +52,12 @@ export default definePlugin<AgentConfig>({
       if (e.cancelled || (message.role !== "user" && !notification) || message.status !== "complete") return;
       const meta = agentMeta(message);
       if (meta.copiedFrom) return; // forks and moves copy history; they never rerun it
-      const start = startFor(ctx.store, message, e.caller, notification || meta.parentRunId !== undefined);
+      const start = startFor(
+        ctx.store,
+        message,
+        queue.replyCaller(message, e.caller),
+        notification || meta.parentRunId !== undefined,
+      );
       if ("refused" in start) {
         ctx.log.warn("derived run refused", { sessionId: message.sessionId, reason: start.refused });
         queue.refuse(message.sessionId, message.id);
@@ -75,6 +80,7 @@ export default definePlugin<AgentConfig>({
     ctx.events.after("session.delete", (e) => {
       if (e.cancelled) return;
       queue.dropSession(e.payload.session.id);
+      env.interactions.expire(e.payload.session.id);
       env.tools.forget(e.payload.session.id);
       void env.agents.drop(e.payload.session.id);
     });

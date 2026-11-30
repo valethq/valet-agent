@@ -3,13 +3,17 @@ import {
   AgentOperationError,
   type AgentRuntime,
   type Caller,
+  type MessageDelivery,
+  type PartData,
   type Project,
   ServiceDeniedError,
   type Session,
   type Store,
 } from "@valethq/sdk";
 import type { Env } from "../src/env";
-import type { RunQueue } from "../src/queue";
+import { Interactions } from "../src/interactions";
+import { RunQueue } from "../src/queue";
+import type { RunCtx } from "../src/run-types";
 import { provideAgent } from "../src/scope";
 import { aclParts, callerOf, principalOf, principals } from "./acl";
 
@@ -33,7 +37,8 @@ interface Rig {
   defined: { name: string; version: number; cardinality: string }[];
   /** Principals passed to `store.as`. */
   actingAs: string[];
-  messages: { role: string }[];
+  messages: { role: string; authorPrincipalId?: string; delivery?: MessageDelivery; parts?: PartData[] }[];
+  interactions: Interactions;
   snapshot: { activeRunId?: string; queued: number };
 }
 
@@ -42,6 +47,7 @@ function rig(opts: { messages?: number } = {}): Rig {
     defined: [],
     actingAs: [],
     messages: [],
+    interactions: new Interactions(),
     snapshot: { queued: 0 },
   };
   const sessions = new Map([
@@ -73,8 +79,8 @@ function rig(opts: { messages?: number } = {}): Rig {
           message: { id: `msg_${i}`, seq: i + 1, sessionId: "ses_1", meta: {}, parts: [] },
           parts: [],
         })),
-      create: async (init: { role: string }) => {
-        rigged.messages?.push({ role: init.role });
+      create: async (init: Rig["messages"][number]) => {
+        rigged.messages?.push(init);
         return { message: { id: `msg_${rigged.messages?.length}` }, parts: [] };
       },
       complete: async () => undefined,
@@ -83,6 +89,13 @@ function rig(opts: { messages?: number } = {}): Rig {
   } as unknown as Store;
   const ctx = {
     ...aclParts,
+    acl: {
+      ...aclParts.acl,
+      permission: (name: string) =>
+        name === "core:message.write"
+          ? { summary: name, default: "owner" as const }
+          : aclParts.acl.permission(name),
+    },
     config: {},
     store: {
       ...store,
@@ -109,7 +122,7 @@ function rig(opts: { messages?: number } = {}): Rig {
     ctx,
     agents: { acquire: async () => ({ session: {} }), drop: async () => undefined },
     catalog: { providers: async () => [], normalize: (ref: unknown) => ref, info: async () => ({}) },
-    interactions: { pending: () => [], expire: () => [], respond: async () => undefined },
+    interactions: rigged.interactions,
     compactions: new Map(),
     lastUsage: new Map(),
   } as unknown as Env;
@@ -118,6 +131,7 @@ function rig(opts: { messages?: number } = {}): Rig {
     compacting: () => false,
     cancelSession: async () => ({ droppedInputIds: [] }),
     beginCompact: async () => () => undefined,
+    postReply: (...args: Parameters<RunQueue["postReply"]>) => new RunQueue(env).postReply(...args),
   } as unknown as RunQueue;
   provideAgent(env, queue);
   rigged.runtime = (caller) => (rigged.factory as (caller: Caller) => AgentRuntime)(caller);
@@ -130,6 +144,55 @@ const subject = (role: "owner" | "guest" = "owner") => ({
 const owner = () => callerOf("owner");
 
 describe("agent@1 provider", () => {
+  test.each([true, false])("async answer with an accepting active turn = %s", async (active) => {
+    const rigged = rig({ messages: 0 });
+    const impl = rigged.runtime(owner());
+    const parts: PartData[] = [];
+    const rc = {
+      sessionId: "ses_1",
+      runId: "run_finished",
+      caller: owner(),
+      parts: { part: (data: PartData) => parts.push(data), flush: async () => undefined },
+    } as unknown as RunCtx;
+    const received: string[] = [];
+    rigged.interactions.createAsync(
+      rc,
+      { kind: "question", title: "What drink?", options: [{ id: "tea", label: "Tea" }] },
+      async (text) => {
+        if (active) received.push(text);
+        return active;
+      },
+    );
+    const state = await impl.state("ses_1", { subject: subject() });
+    const question = state?.pendingInteractions[0];
+    expect(state?.activeRunId).toBeUndefined();
+    expect(question?.delivery).toBe("async");
+    if (!question) throw new Error("Expected a pending async question");
+    const response = { type: "option", optionId: "tea" } as const;
+    await impl.respond("ses_1", question.id, response, { subject: subject() });
+    const answerText = "Question: What drink?\nMy answer: Tea";
+    expect(received).toEqual(active ? [answerText] : []);
+    expect(rigged.messages).toMatchObject(
+      active
+        ? []
+        : [
+            {
+              role: "user",
+              authorPrincipalId: principalOf("owner"),
+              delivery: "queue",
+              parts: [{ type: "text", text: answerText }],
+            },
+          ],
+    );
+    expect(parts.at(-1)).toEqual({
+      type: "interaction-response",
+      interactionId: question.id,
+      response,
+      resolvedByPrincipalId: principalOf("owner"),
+    });
+    expect((await impl.state("ses_1", { subject: subject() }))?.pendingInteractions).toEqual([]);
+  });
+
   test("defines and provides agent@1 as a single provider", () => {
     const rigged = rig();
     expect(rigged.defined).toEqual([{ name: "agent", version: 1, cardinality: "one" }]);

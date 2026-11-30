@@ -1,15 +1,22 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   AgentOperationError,
   type AgentInteraction,
   type AgentInteractionRequest,
   type AgentInteractionResponse,
+  type AgentSubject,
 } from "@valethq/sdk";
 import type { RunCtx } from "./run-types";
 
 interface Pending {
   interaction: AgentInteraction;
-  respond(response: AgentInteractionResponse): void | Promise<void>;
+  respond(
+    response: AgentInteractionResponse,
+    followUp?: (text: string) => Promise<void>,
+    maySteer?: boolean,
+  ): void | Promise<void>;
   rc: RunCtx;
+  replying?: boolean;
 }
 
 const OPTION_RESPONSE = /^(allow|deny|yes|no)$/;
@@ -46,11 +53,7 @@ function validate(request: AgentInteractionRequest, response: AgentInteractionRe
 export class Interactions {
   readonly #pending = new Map<string, Map<string, Pending>>();
 
-  create(
-    rc: RunCtx,
-    init: AgentInteractionRequest & { id?: string },
-    respond: (response: AgentInteractionResponse) => void | Promise<void>,
-  ): string {
+  create(rc: RunCtx, init: AgentInteractionRequest & { id?: string }, respond: Pending["respond"]): string {
     const { id: requestedId, ...rest } = init;
     const request = normalized(rest);
     const id = requestedId ?? crypto.randomUUID();
@@ -71,6 +74,24 @@ export class Interactions {
     return id;
   }
 
+  createAsync(
+    rc: RunCtx,
+    request: AgentInteractionRequest & { kind: "question" },
+    steer: (text: string) => Promise<boolean>,
+  ): void {
+    this.create(rc, { ...request, delivery: "async" }, async (response, followUp, maySteer) => {
+      const answer =
+        response.type === "text"
+          ? response.text
+          : request.options?.find((option) => response.type === "option" && option.id === response.optionId)
+              ?.label;
+      if (answer === undefined || !followUp)
+        throw new AgentOperationError("bad_request", "the question needs a text or option answer");
+      const text = `Question: ${request.title}\nMy answer: ${answer}`;
+      if (!maySteer || !(await steer(text))) await followUp(text);
+    });
+  }
+
   pending(sessionId: string): AgentInteraction[] {
     return [...(this.#pending.get(sessionId)?.values() ?? [])].map((p) => p.interaction);
   }
@@ -79,21 +100,55 @@ export class Interactions {
     sessionId: string,
     interactionId: string,
     response: AgentInteractionResponse,
-    principalId: string,
+    subject: AgentSubject,
+    followUp?: (text: string) => Promise<void>,
   ): Promise<void> {
     const session = this.#pending.get(sessionId);
     const pending = session?.get(interactionId);
-    if (!pending) throw new AgentOperationError("conflict", "the interaction is already resolved or expired");
+    if (!pending || pending.replying)
+      throw new AgentOperationError(
+        "conflict",
+        "the interaction is already being answered, resolved or expired",
+      );
     validate(pending.interaction, response);
+    const asyncQuestion = pending.interaction.delivery === "async";
+    if (asyncQuestion) {
+      pending.replying = true;
+      try {
+        const original = pending.rc.caller;
+        const { runId: _originalRun, ...originalActor } = original.actor ?? {};
+        const { runId: _replyRun, ...replyActor } = subject.actor;
+        // Steered input uses the original run's tool permissions.
+        const maySteer =
+          original.credentialId === subject.credentialId && isDeepStrictEqual(originalActor, replyActor);
+        await pending.respond(
+          response,
+          followUp &&
+            ((text) => {
+              if (this.#pending.get(sessionId)?.get(interactionId) !== pending)
+                throw new AgentOperationError(
+                  "conflict",
+                  "the interaction expired before the reply could be queued",
+                );
+              return followUp(text);
+            }),
+          maySteer,
+        );
+      } catch (error) {
+        pending.replying = false;
+        throw error;
+      }
+    }
     session?.delete(interactionId);
+    if (session?.size === 0 && this.#pending.get(sessionId) === session) this.#pending.delete(sessionId);
     pending.rc.parts.part({
       type: "interaction-response",
       interactionId,
       response,
-      resolvedByPrincipalId: principalId,
+      resolvedByPrincipalId: subject.actor.principalId,
     });
     await pending.rc.parts.flush();
-    await pending.respond(response);
+    if (!asyncQuestion) await pending.respond(response);
   }
 
   /** Drops every pending request after cancellation. The provider callback is not answered with a fake approval. */

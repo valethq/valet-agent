@@ -154,7 +154,9 @@ export function provideAgent(env: Env, queue: RunQueue): void {
       operational(async () => {
         const subject = subjectOf(opts);
         requireAllow(env, callerOf(caller, subject), "core:message.write", sessionResource(ctx, sessionId));
-        await env.interactions.respond(sessionId, interactionId, response, subject.actor.principalId);
+        await env.interactions.respond(sessionId, interactionId, response, subject, (text) =>
+          queue.postReply(sessionId, text, { ...subject, plugin: caller.plugin }),
+        );
       }),
   }));
 }
