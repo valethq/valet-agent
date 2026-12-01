@@ -9,6 +9,7 @@ import {
   type Store,
 } from "@valethq/sdk";
 import type { Env } from "../src/env";
+import { Interactions } from "../src/interactions";
 import type { RunQueue } from "../src/queue";
 import { provideAgent } from "../src/scope";
 import { aclParts, callerOf, principalOf, principals } from "./acl";
@@ -34,7 +35,7 @@ interface Rig {
   /** Principals passed to `store.as`. */
   actingAs: string[];
   messages: { role: string }[];
-  snapshot: { activeRunId?: string; queued: number };
+  snapshot: ReturnType<RunQueue["snapshot"]>;
 }
 
 function rig(opts: { messages?: number } = {}): Rig {
@@ -42,7 +43,7 @@ function rig(opts: { messages?: number } = {}): Rig {
     defined: [],
     actingAs: [],
     messages: [],
-    snapshot: { queued: 0 },
+    snapshot: { queued: 0, compacting: false, pendingInputs: [] },
   };
   const sessions = new Map([
     ["ses_1", session("ses_1")],
@@ -106,6 +107,7 @@ function rig(opts: { messages?: number } = {}): Rig {
     ctx,
     agents: { acquire: async () => ({ session: {} }), drop: async () => undefined },
     catalog: { providers: async () => [], normalize: (ref: unknown) => ref, info: async () => ({}) },
+    interactions: new Interactions(),
     lastUsage: new Map(),
   } as unknown as Env;
   const queue = {
@@ -131,11 +133,23 @@ describe("agent@1 provider", () => {
 
   test("state answers the queue and model, and undefined for an unknown session", () => {
     const rigged = rig();
-    rigged.snapshot = { activeRunId: "run_1", queued: 2 };
+    const pendingInputs = [
+      { inputId: "msg_1", delivery: "queue" },
+      { inputId: "msg_2", delivery: "interrupt" },
+    ] as const;
+    rigged.snapshot = {
+      activeRunId: "run_1",
+      queued: 2,
+      compacting: false,
+      pendingInputs: [...pendingInputs],
+    };
     const impl = rigged.runtime(owner());
     expect(impl.state("ses_1")).toEqual({
       activeRunId: "run_1",
       queued: 2,
+      compacting: false,
+      pendingInputs: [...pendingInputs],
+      pendingInteractions: [],
       model: { provider: "devin-cli", model: "claude-opus-5-5", effort: "medium" },
     });
     expect(impl.state("ses_missing")).toBeUndefined();
@@ -165,7 +179,7 @@ describe("agent@1 provider", () => {
 describe("agent@1 move", () => {
   test("a busy session maps to busy", async () => {
     const rigged = rig();
-    rigged.snapshot = { activeRunId: "run_1", queued: 0 };
+    rigged.snapshot = { activeRunId: "run_1", queued: 0, compacting: false, pendingInputs: [] };
     const error = await rigged
       .runtime(owner())
       .move("ses_1", "prj_2", { subject: subject() })
@@ -206,7 +220,7 @@ describe("agent@1 compact", () => {
     const impl = rigged.runtime(owner());
     const missing = await impl.compact("ses_nope", { subject: subject() }).catch((e: unknown) => e);
     expect((missing as AgentOperationError).code).toBe("not_found");
-    rigged.snapshot = { activeRunId: "run_1", queued: 0 };
+    rigged.snapshot = { activeRunId: "run_1", queued: 0, compacting: false, pendingInputs: [] };
     const busy = await impl.compact("ses_1", { subject: subject() }).catch((e: unknown) => e);
     expect((busy as AgentOperationError).code).toBe("busy");
   });

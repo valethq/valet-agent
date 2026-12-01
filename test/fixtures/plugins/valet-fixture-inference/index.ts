@@ -89,6 +89,13 @@ export default definePlugin({
               log.push({ op: "prompt", text, preamble: input.preamble ?? null });
               if (text.startsWith("slow")) {
                 yield { type: "text-delta", text: "working" };
+                if (text.includes("request input")) {
+                  yield {
+                    type: "interaction",
+                    request: { kind: "input", title: "Which runner?" },
+                    respond: () => {},
+                  };
+                }
                 await untilAborted(signal);
                 yield { type: "finish", reason: "cancelled" };
                 return;

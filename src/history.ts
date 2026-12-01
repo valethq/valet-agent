@@ -52,7 +52,7 @@ const shortJson = (value: unknown): string => {
 
 // spec-gap: the reseed transcript has no defined shape for a tool-only turn.
 const toolLine = (data: Extract<PartData, { type: "tool-call" }>): string =>
-  `[tool ${data.name} ${shortJson(data.input)}: ${clip(data.output ?? "", TOOL_OUTPUT_CHARS)}]`;
+  `[tool ${data.name} ${clip(shortJson(data.input), TOOL_OUTPUT_CHARS)}: ${clip(data.output ?? "", TOOL_OUTPUT_CHARS)}]`;
 
 /**
  * The chat before `beforeSeq` as one text block, for a harness session that starts fresh in a chat that already has
@@ -104,7 +104,7 @@ export function historyNote(store: Store, sessionId: string, beforeSeq: number):
   if (lines.length === 0 && !summary) return undefined;
   let transcript = lines.join("\n\n");
   if (transcript.length > MAX_CHARS) transcript = `[earlier turns cut]\n${transcript.slice(-MAX_CHARS)}`;
-  const head = summary ? `Summary of earlier turns:\n${summary.text}\n\n` : "";
+  const head = summary ? `Summary of earlier turns:\n${clip(summary.text, MAX_CHARS)}\n\n` : "";
   return {
     type: "text",
     text: `[valet: you are joining a chat that already has turns (it was forked, moved or reseeded), so your context starts empty. ${head}Transcript before this message:\n${transcript}\n(end of transcript)]`,

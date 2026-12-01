@@ -43,10 +43,12 @@ function harness(settings: Record<string, unknown> = {}) {
       plugin: { id: "valet-agent" },
       paths: { data: "/tmp" },
       log: { warn() {}, error() {}, info() {} },
-      scopes: { maybe: (_scope: string, provider: string) => {
-        providerLookups.push(provider);
-        return { kind: "model" };
-      } },
+      scopes: {
+        maybe: (_scope: string, provider: string) => {
+          providerLookups.push(provider);
+          return { kind: "model" };
+        },
+      },
     },
     catalog: {
       normalize: (ref: unknown) => ref,
@@ -70,7 +72,10 @@ describe("execute and the run's subject", () => {
   test("an unavailable isolated workspace records a terminal error before any inference", async () => {
     const h = harness({ chauffeurWorktree: true });
     await h.run(h.jobFor({ principalId: null }));
-    expect(h.runs.get("run1")).toMatchObject({ status: "error", error: "The isolated Runner's project is unavailable" });
+    expect(h.runs.get("run1")).toMatchObject({
+      status: "error",
+      error: "The isolated Runner's project is unavailable",
+    });
     expect(h.providerLookups).toEqual([]);
   });
   test("a queued Happy Hour Runner refuses a reconfigured provider and skips paid fallbacks", async () => {
@@ -80,7 +85,10 @@ describe("execute and the run's subject", () => {
     });
     await h.run(h.jobFor({ principalId: null }));
     expect(h.providerLookups).toEqual(["cjt"]);
-    expect(h.runs.get("run1")).toMatchObject({ status: "error", error: "The pinned Happy Hour GPU provider is unavailable." });
+    expect(h.runs.get("run1")).toMatchObject({
+      status: "error",
+      error: "The pinned Happy Hour GPU provider is unavailable.",
+    });
   });
   test("the run is created with the job's subject and acts as its principal and run", async () => {
     const h = harness();

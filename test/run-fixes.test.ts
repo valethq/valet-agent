@@ -404,6 +404,7 @@ function setupAgent(prompt: () => AsyncIterable<AgentEvent>, signal = new AbortC
       },
     },
     agents: {
+      promptAccepted() {},
       acquire: async () => ({
         providerId: "p",
         model: "m",

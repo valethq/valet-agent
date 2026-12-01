@@ -100,6 +100,7 @@ export function registerHttp(env: Env, queue: RunQueue): void {
       const usage = env.lastUsage.get(id);
       return Response.json({
         ...queue.snapshot(id),
+        pendingInteractions: env.interactions.list(id),
         model: env.catalog.normalize(
           resolveModel(session, ctx.store.projects.get(session.projectId), ctx.config),
         ),

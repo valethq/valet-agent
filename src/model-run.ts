@@ -23,7 +23,10 @@ const spendOf = (info: ModelInfo, usage: UsageReport): number => {
   const cost = info.cost;
   if (cost === undefined) return 0;
   const read = usage.cacheReadTokens ?? 0;
-  return (usage.inputTokens * cost.input + usage.outputTokens * cost.output + read * (cost.cacheRead ?? 0)) / 1_000_000;
+  return (
+    (usage.inputTokens * cost.input + usage.outputTokens * cost.output + read * (cost.cacheRead ?? 0)) /
+    1_000_000
+  );
 };
 
 type UsageReport = { inputTokens: number; outputTokens: number; cacheReadTokens?: number };
@@ -58,14 +61,21 @@ const LIVE_TAIL = 2_048;
 
 function hasEvidenceReader(defs: Map<string, ToolDefinition>): boolean {
   const properties = defs.get("garage_notebook")?.inputSchema.properties as
-    { action?: { enum?: unknown[] } } | undefined;
+    | { action?: { enum?: unknown[] } }
+    | undefined;
   const actions = properties?.action?.enum;
   return Array.isArray(actions) && actions.includes("read_tool_output");
 }
 
-async function liveToolMessage(rc: RunCtx, call: Call, message: ModelMessage, canPage: boolean): Promise<ModelMessage> {
-  if (!rc.chauffeurEvidence || !canPage || call.name === "garage_notebook" || message.role !== "tool") return message;
-  const texts = message.content.filter(block => block.type === "text");
+async function liveToolMessage(
+  rc: RunCtx,
+  call: Call,
+  message: ModelMessage,
+  canPage: boolean,
+): Promise<ModelMessage> {
+  if (!rc.chauffeurEvidence || !canPage || call.name === "garage_notebook" || message.role !== "tool")
+    return message;
+  const texts = message.content.filter((block) => block.type === "text");
   const total = texts.reduce((sum, block) => sum + block.text.length, Math.max(0, texts.length - 1));
   if (total <= LIVE_RESULT_THRESHOLD) return message;
   // Wait for the terminal tool part before offering a reference to the next inference.
@@ -219,16 +229,23 @@ export async function runModel(
       // A malformed tool-argument payload is the model's mistake, not the run's end: tell it what went wrong
       // and let it try again, so one bad call cannot throw away the work already done in this turn.
       const failure = finish?.error ?? "stream ended without a finish chunk";
-      if (finish?.reason === "error" && failure.startsWith("invalid tool input JSON") && retries < MAX_ARG_RETRIES) {
+      if (
+        finish?.reason === "error" &&
+        failure.startsWith("invalid tool input JSON") &&
+        retries < MAX_ARG_RETRIES
+      ) {
         retries++;
         messages.push({
           role: "user",
-          content: [{
-            type: "text",
-            text: `${failure}. The arguments were not valid JSON, so nothing ran. Retry that call with simpler` +
-              ` arguments: put long file contents in a small number of shorter writes instead of one huge string,` +
-              ` and keep quotes and backslashes escaped.`,
-          }],
+          content: [
+            {
+              type: "text",
+              text:
+                `${failure}. The arguments were not valid JSON, so nothing ran. Retry that call with simpler` +
+                ` arguments: put long file contents in a small number of shorter writes instead of one huge string,` +
+                ` and keep quotes and backslashes escaped.`,
+            },
+          ],
         });
         continue;
       }

@@ -6,6 +6,7 @@ import { isNotification } from "./content";
 import { agentMeta } from "./copy";
 import type { Env } from "./env";
 import { registerHttp } from "./http";
+import { Interactions } from "./interactions";
 import { provideAgent } from "./scope";
 import { ToolRouter } from "./surface";
 import type { AgentConfig } from "./model";
@@ -40,6 +41,7 @@ export default definePlugin<AgentConfig>({
       ctx,
       agents: new AgentSessions(ctx, tools),
       catalog,
+      interactions: new Interactions(),
       tools,
       lastUsage: new Map(),
       ownTools,
@@ -89,10 +91,19 @@ export default definePlugin<AgentConfig>({
     ctx.events.after("run.interrupted", async ({ payload: { run } }) => {
       if (ctx.store.runs.get(run.id)?.status === "running")
         ctx.store.runs.update(run.id, { status: "interrupted" });
-      for (const { message } of ctx.store.messages.list(run.sessionId, { limit: 50 })) {
-        if (message.runId === run.id && message.status === "streaming") {
-          await ctx.store.messages.complete(message.id, "interrupted");
+      for (const { message, parts } of ctx.store.messages.list(run.sessionId)) {
+        if (message.runId !== run.id) continue;
+        const pending = new Set<string>();
+        for (const { data } of parts) {
+          if (data.type === "interaction-request") pending.add(data.interactionId);
+          else if (data.type === "interaction-response" || data.type === "interaction-expired")
+            pending.delete(data.interactionId);
         }
+        for (const interactionId of pending)
+          ctx.store.messages
+            .openPart(message.id, { type: "interaction-expired", interactionId })
+            .close("complete");
+        if (message.status === "streaming") await ctx.store.messages.complete(message.id, "interrupted");
       }
     });
 

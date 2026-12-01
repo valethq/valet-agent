@@ -5,10 +5,12 @@ import type { ToolRouter } from "./surface";
 export interface AgentEntry {
   providerId: string;
   model: string;
+  cwd: string;
   options: ModelOptions;
   session: AgentSession;
   needsPreamble: boolean;
   notedCompactions: number;
+  resumeId: string;
   skills?: SkillSummary[];
 }
 
@@ -32,15 +34,18 @@ export class AgentSessions {
     model: string,
     options: ModelOptions = {},
   ): Promise<AgentEntry> {
-    if (this.#ctx.store.sessions.get(sessionId)?.settings?.chauffeurWorktree === true &&
-        !("supportsRunnerWorktree" in provider && provider.supportsRunnerWorktree === true)) {
+    if (
+      this.#ctx.store.sessions.get(sessionId)?.settings?.chauffeurWorktree === true &&
+      !("supportsRunnerWorktree" in provider && provider.supportsRunnerWorktree === true)
+    ) {
       throw new Error(`The ${provider.label} provider does not support isolated Runner worktrees`);
     }
     let reseed = false;
     const existing = this.#entries.get(sessionId);
     if (existing?.providerId === provider.id) {
-      if (existing.model === model && sameOptions(existing.options, options)) return existing;
-      if (existing.session.setModel) {
+      if (existing.cwd === cwd && existing.model === model && sameOptions(existing.options, options))
+        return existing;
+      if (existing.cwd === cwd && existing.session.setModel) {
         await existing.session.setModel(model, options);
         existing.model = model;
         existing.options = options;
@@ -50,9 +55,9 @@ export class AgentSessions {
     }
     await this.drop(sessionId);
     const state = this.#ctx.store.sessions.get(sessionId)?.providerState[provider.id] as
-      | { resumeId?: string; skills?: SkillSummary[] }
+      | { resumeId?: string; cwd?: string; seeded?: boolean; skills?: SkillSummary[] }
       | undefined;
-    const resumeId = reseed ? undefined : state?.resumeId;
+    const resumeId = reseed || (state?.cwd !== undefined && state.cwd !== cwd) ? undefined : state?.resumeId;
     const session = await provider.open({
       sessionId,
       cwd,
@@ -63,25 +68,40 @@ export class AgentSessions {
       signal: this.#ctx.signal,
     });
     const skills = session.resumeId === resumeId ? state?.skills : undefined;
-    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, { resumeId: session.resumeId, skills });
     const entry: AgentEntry = {
       providerId: provider.id,
       model,
+      cwd,
       options,
       session,
-      needsPreamble: session.resumeId !== resumeId,
+      resumeId: session.resumeId,
+      needsPreamble: session.resumeId !== resumeId || state?.seeded === false,
       notedCompactions: 0,
       ...(skills ? { skills } : {}),
     };
+    this.#save(sessionId, entry);
     this.#entries.set(sessionId, entry);
     return entry;
   }
 
   rememberSkills(sessionId: string, entry: AgentEntry, skills: SkillSummary[]): void {
     entry.skills = skills;
+    this.#save(sessionId, entry);
+  }
+
+  promptAccepted(sessionId: string, entry: AgentEntry): void {
+    if (!entry.needsPreamble && entry.resumeId === entry.session.resumeId) return;
+    entry.resumeId = entry.session.resumeId;
+    entry.needsPreamble = false;
+    this.#save(sessionId, entry);
+  }
+
+  #save(sessionId: string, entry: AgentEntry): void {
     this.#ctx.store.sessions.setProviderState(sessionId, entry.providerId, {
-      resumeId: entry.session.resumeId,
-      skills,
+      resumeId: entry.resumeId,
+      cwd: entry.cwd,
+      seeded: !entry.needsPreamble,
+      skills: entry.skills,
     });
   }
 

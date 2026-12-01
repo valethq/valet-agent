@@ -1,4 +1,4 @@
-import type { AgentProvider, ModelInfo } from "@valethq/sdk";
+import type { AgentPromptInput, AgentProvider, ModelInfo } from "@valethq/sdk";
 import { CompactionRecorder, compactionNote, harnessCompactions } from "./compactions";
 import type { Env } from "./env";
 import { historyNote } from "./history";
@@ -39,12 +39,14 @@ async function promptAgent(
     role: rc.role,
     model: { id: info.id, contextWindow: info.contextWindow || undefined },
   };
-  const catalog = await context.agentContext?.({
-    ...request,
-    runId: rc.runId,
-    providerId: provider.id,
-    initial: entry.needsPreamble,
-  });
+  const getCatalog = (initial: boolean) =>
+    context.agentContext?.({
+      ...request,
+      runId: rc.runId,
+      providerId: provider.id,
+      initial,
+    });
+  let catalog = await getCatalog(entry.needsPreamble);
   const preamble =
     catalog?.preamble ?? (entry.needsPreamble && !catalog ? await context.preamble(request) : undefined);
   const delta = catalog && !entry.needsPreamble ? skillNote(entry.skills ?? [], catalog.skills) : undefined;
@@ -57,13 +59,29 @@ async function promptAgent(
     ...(delta ? [delta] : []),
     ...rc.content,
   ];
-  if (note) entry.notedCompactions = compactions.length;
-  const input = { content, ...(preamble ? { preamble } : {}) };
+  const input: AgentPromptInput = {
+    content,
+    ...(preamble ? { preamble } : {}),
+    reseed: async () => {
+      catalog = await getCatalog(true);
+      const seed = catalog?.preamble ?? (!catalog ? await context.preamble(request) : undefined);
+      const prior = historyNote(rc.store, rc.sessionId, rc.triggerSeq);
+      return [
+        ...(seed ? [{ type: "text" as const, text: seed }] : []),
+        ...(prior ? [prior] : []),
+        ...(compactions.length ? [compactionNote(compactions)] : []),
+        ...rc.content,
+      ];
+    },
+  };
   const recorder = new CompactionRecorder(ctx, rc.sessionId, provider.label);
   let finishCancelled = false;
   try {
     for await (const ev of entry.session.prompt(input, rc.signal)) {
-      entry.needsPreamble = false;
+      if (ev.type !== "finish" || ev.reason === "stop") {
+        env.agents.promptAccepted(rc.sessionId, entry);
+        if (note) entry.notedCompactions = compactions.length;
+      }
       switch (ev.type) {
         case "text-delta":
         case "reasoning-delta":
@@ -96,6 +114,9 @@ async function promptAgent(
           if (gate.cancelled) rc.parts.update(callId, { status: "denied" });
           break;
         }
+        case "interaction":
+          await env.interactions.open(rc, ev);
+          break;
         case "usage":
           rc.usage(ev);
           break;
@@ -121,6 +142,9 @@ async function promptAgent(
     if (rc.signal.aborted) return { status: "cancelled" };
     return { status: "error", error: "agent stream ended without a finish event" };
   } finally {
+    await env.interactions?.expire(rc.sessionId, rc.runId).catch((error: unknown) => {
+      ctx.log.warn("could not record interaction expiry", { runId: rc.runId, error: String(error) });
+    });
     await recorder.end(
       rc.signal.aborted || finishCancelled ? "cancelled" : "failed",
       "the turn ended before the compaction finished",

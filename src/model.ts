@@ -31,9 +31,12 @@ export const DEFAULT_MODEL: ModelRef = { provider: "devin-cli", model: "claude-o
 
 /** Check the actual provider instance at dispatch: an endpoint may have been reconfigured since admission. */
 export function acceptsHappyHourPin(pin: unknown, ref: ModelRef, provider: InferenceProvider): boolean {
-  return pin === undefined || (
-    pin === `${ref.provider}:${ref.model}` && provider.kind === "model" &&
-    "happyHourAvailability" in provider && typeof provider.happyHourAvailability === "function"
+  return (
+    pin === undefined ||
+    (pin === `${ref.provider}:${ref.model}` &&
+      provider.kind === "model" &&
+      "happyHourAvailability" in provider &&
+      typeof provider.happyHourAvailability === "function")
   );
 }
 

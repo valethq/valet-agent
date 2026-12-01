@@ -40,7 +40,12 @@ const entry = {
 
 const env = {
   ctx: { scopes: { get: () => context } },
-  agents: { acquire: async () => entry },
+  agents: {
+    acquire: async () => entry,
+    promptAccepted() {
+      entry.needsPreamble = false;
+    },
+  },
   tools: { async enter() {}, leave() {} },
 } as unknown as Env;
 const store = {

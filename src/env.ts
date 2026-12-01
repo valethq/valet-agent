@@ -1,6 +1,7 @@
 import type { PluginContext, ToolDefinition } from "@valethq/sdk";
 import type { AgentSessions } from "./agents";
 import type { Catalog } from "./catalog";
+import type { Interactions } from "./interactions";
 import type { ToolRouter } from "./surface";
 import type { AgentConfig } from "./model";
 
@@ -10,6 +11,7 @@ export interface Env {
   ctx: AgentCtx;
   agents: AgentSessions;
   catalog: Catalog;
+  interactions: Interactions;
   tools: ToolRouter;
   lastUsage: Map<string, Record<string, number>>;
   /** valet-agent's own tools (present, subagent), rebuilt per run so settings changes apply. */

@@ -33,6 +33,19 @@ export class PartStream {
     return this.#messageId();
   }
 
+  /** Persist a complete interaction part in stream order and surface storage failures to its caller. */
+  persist(data: PartData): Promise<void> {
+    const write = this.#queue.then(async () => {
+      const id = await this.#messageId();
+      if (!id) throw new Error("assistant message creation was refused");
+      this.#closeText("complete");
+      this.#store.messages.openPart(id, data).close("complete");
+      this.output = true;
+    });
+    this.#queue = write.catch(() => undefined);
+    return write;
+  }
+
   text(kind: "text" | "reasoning", delta: string): void {
     if (delta === "") return;
     this.output = true;

@@ -6,7 +6,11 @@ A [valet](https://github.com/valethq/valet-core) plugin. Imports `@valethq/sdk` 
 
 ## `agent@1`
 
-This plugin provides `agent@1` (cardinality one): `models()`, `state(id)`, `fork(id, { messageId?, subject? })`, `move(id, projectId, { subject? })` and `compact(id, { instructions?, subject? })`. Consumers call the scope instead of knowing this plugin's id; `valet-ui` proxies the browser through routes in its own namespace. Cancellation stays on core's `POST /api/core/runs/:id/cancel`, keyed by run id.
+This plugin provides the `agent@1` scope for model discovery, session state, cancellation, interaction responses, forks, moves and compaction. `valet-ui` exposes these operations through routes in its own namespace. Run-specific cancellation is also available through core's `POST /api/core/runs/:id/cancel`.
+
+Provider interaction requests, responses and expirations are stored in the session transcript. A pending request expires when its provider turn ends or is interrupted. Scope consumers can use `state` to discover pending requests and `respond` to answer them.
+
+For local development, check out the matching SDK source in the sibling `valet-core` directory and run `bun install --frozen-lockfile`. [Valet Core source](https://github.com/pyhuee/valet-core/tree/3f6f15d0ecf1dbbc6b7a052c8988e74db095a27c)
 
 `subject` is the authenticated request subject a trusted consumer delegates. The provider combines it with the consumer's stamped plugin id for the ACL check, and writes `store.as()` messages for its principal.
 

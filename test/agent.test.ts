@@ -436,14 +436,16 @@ describe("restart", () => {
     ).body.id;
     await first.api(`/api/core/sessions/${session}/messages`, {
       method: "POST",
-      body: { role: "user", parts: [{ type: "text", text: "slow" }] },
+      body: { role: "user", parts: [{ type: "text", text: "slow request input" }] },
     });
     const runId = await waitFor(
       async () => (await first.api(`/plugins/valet-agent/sessions/${session}/state`)).body.activeRunId,
     );
-    await waitFor(
-      async () => (await first.api(`/api/core/sessions/${session}/messages`)).body[1]?.parts.length > 0,
+    const pending = await waitFor(
+      async () =>
+        (await first.api(`/plugins/valet-agent/sessions/${session}/state`)).body.pendingInteractions[0],
     );
+    expect(pending).toMatchObject({ title: "Which runner?", runId, status: "pending" });
     expect((await first.api(`/api/core/sessions/${session}`)).body.status).toBe("running");
     await first.kill();
 
@@ -453,7 +455,12 @@ describe("restart", () => {
       const list: Entry[] = (await second.api(`/api/core/sessions/${session}/messages`)).body;
       const a = list.find((m) => m.message.role === "assistant");
       expect(a?.message.status).toBe("interrupted");
-      expect(a?.parts.map((p) => p.status)).toEqual(["interrupted"]);
+      expect(a?.parts.map((p) => [p.type, p.status])).toEqual([
+        ["text", "complete"],
+        ["interaction-request", "complete"],
+        ["interaction-expired", "complete"],
+      ]);
+      expect(a?.parts.at(-1)?.data.interactionId).toBe(pending.id);
       await waitFor(async () => (await second.api(`/api/core/sessions/${session}`)).body.status === "idle");
     } finally {
       await second.stop();

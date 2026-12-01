@@ -1,3 +1,4 @@
+import type { MessageDelivery } from "@valethq/sdk";
 import type { Env } from "./env";
 import { type Active, execute, type Job } from "./runner";
 
@@ -25,7 +26,8 @@ export class RunQueue {
   }
 
   enqueue(job: Job): void {
-    const delivery = job.delivery ?? this.#env.ctx.config.queueMode;
+    const delivery = job.delivery ?? this.#env.ctx.config.queueMode ?? "queue";
+    job = { ...job, delivery };
     const queue = this.#queues.get(job.sessionId) ?? { pending: [], draining: false };
     this.#queues.set(job.sessionId, queue);
     if (delivery === "interrupt" && queue.active) {
@@ -37,7 +39,11 @@ export class RunQueue {
 
   /** Holds the session's queue until the returned function is called; used while a compaction runs. */
   async beginCompact(sessionId: string): Promise<() => void> {
-    for (let previous = this.#compacting.get(sessionId); previous; previous = this.#compacting.get(sessionId)) {
+    for (
+      let previous = this.#compacting.get(sessionId);
+      previous;
+      previous = this.#compacting.get(sessionId)
+    ) {
       await previous;
     }
     let release!: () => void;
@@ -71,12 +77,17 @@ export class RunQueue {
   }
 
   dropSession(sessionId: string): void {
+    this.dropPending(sessionId);
+    this.#queues.get(sessionId)?.active?.controller.abort();
+  }
+
+  dropPending(sessionId: string): string[] {
     const queue = this.#queues.get(sessionId);
-    if (!queue) return;
+    if (!queue) return [];
     const dropped = queue.pending;
     queue.pending = [];
-    queue.active?.controller.abort();
     for (const job of dropped) for (const fn of this.#listeners) fn({ sessionId, messageId: job.message.id });
+    return dropped.map(({ message }) => message.id);
   }
 
   /** The user message the active job is answering, if a job is in progress. */
@@ -106,11 +117,22 @@ export class RunQueue {
     return () => this.#listeners.delete(fn);
   }
 
-  snapshot(sessionId: string): { activeRunId?: string; queued: number } {
+  snapshot(sessionId: string): {
+    activeRunId?: string;
+    queued: number;
+    compacting: boolean;
+    pendingInputs: { inputId: string; delivery: MessageDelivery }[];
+  } {
     const queue = this.#queues.get(sessionId);
     return {
       ...(queue?.active?.runId ? { activeRunId: queue.active.runId } : {}),
       queued: queue?.pending.length ?? 0,
+      compacting: this.#compacting.has(sessionId),
+      pendingInputs:
+        queue?.pending.map(({ message, delivery }) => ({
+          inputId: message.id,
+          delivery: delivery ?? "queue",
+        })) ?? [],
     };
   }
 
@@ -120,7 +142,11 @@ export class RunQueue {
     await this.#setStatus(sessionId, "running");
     try {
       while (queue.pending.length > 0) {
-        for (let compacting = this.#compacting.get(sessionId); compacting; compacting = this.#compacting.get(sessionId)) {
+        for (
+          let compacting = this.#compacting.get(sessionId);
+          compacting;
+          compacting = this.#compacting.get(sessionId)
+        ) {
           await compacting;
         }
         const job = queue.pending.shift();
