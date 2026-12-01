@@ -1,5 +1,5 @@
 import { sessionProject } from "./session-project";
-import type { Message, Part, Role, Run, RunSubject, Store } from "@valethq/sdk";
+import type { Message, MessageDelivery, Part, Role, Run, RunSubject, Store } from "@valethq/sdk";
 import { runAgent } from "./agent-run";
 import { toContent } from "./content";
 import type { Env } from "./env";
@@ -14,6 +14,7 @@ export interface Job {
   parts: Part[];
   role: Role;
   subject: RunSubject;
+  delivery?: MessageDelivery;
 }
 export interface Active {
   controller: AbortController;
@@ -106,9 +107,11 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
 
   const used: { value?: ModelRef } = {};
   const chauffeurEvidence: RunCtx["chauffeurEvidence"] =
-    !session.parentSessionId && typeof session.settings.chauffeurGarage === "string" &&
-    job.parts.some(part => part.data.type === "custom" && part.data.kind === "valet-chauffeur/notebook@1")
-      ? {} : undefined;
+    !session.parentSessionId &&
+    typeof session.settings.chauffeurGarage === "string" &&
+    job.parts.some((part) => part.data.type === "custom" && part.data.kind === "valet-chauffeur/notebook@1")
+      ? {}
+      : undefined;
   let createError = "assistant message was cancelled";
   const parts = new PartStream(store, () =>
     store.messages
