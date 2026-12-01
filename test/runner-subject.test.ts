@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import type { RunSubject } from "@valethq/sdk";
 import { execute, type Job } from "../src/runner";
 
-function harness() {
+function harness(settings: Record<string, unknown> = {}) {
   const created: unknown[] = [];
   const as: unknown[] = [];
   const callerFor: string[] = [];
   const runs = new Map<string, { id: string; status: string }>();
   const store: Record<string, unknown> = {
-    sessions: { get: (id: string) => (id === "ses" ? { id, projectId: "prj", settings: {} } : undefined) },
+    sessions: { get: (id: string) => (id === "ses" ? { id, projectId: "prj", settings } : undefined) },
     projects: { get: () => undefined },
     runs: {
       create: (r: unknown) => {
@@ -34,6 +34,7 @@ function harness() {
       return store;
     },
   };
+  const providerLookups: string[] = [];
   const env = {
     ctx: {
       store,
@@ -42,11 +43,13 @@ function harness() {
       plugin: { id: "valet-agent" },
       paths: { data: "/tmp" },
       log: { warn() {}, error() {}, info() {} },
+      scopes: { maybe: (_scope: string, provider: string) => {
+        providerLookups.push(provider);
+        return { kind: "model" };
+      } },
     },
     catalog: {
-      normalize() {
-        throw new Error("stop here");
-      },
+      normalize: (ref: unknown) => ref,
     },
     lastUsage: new Map(),
   };
@@ -60,10 +63,25 @@ function harness() {
     }) as unknown as Job;
   const run = (job: Job) =>
     execute(env as never, job, { controller: new AbortController(), messageId: "msg" });
-  return { created, as, callerFor, run, jobFor };
+  return { created, as, callerFor, run, jobFor, providerLookups, runs };
 }
 
 describe("execute and the run's subject", () => {
+  test("an unavailable isolated workspace records a terminal error before any inference", async () => {
+    const h = harness({ chauffeurWorktree: true });
+    await h.run(h.jobFor({ principalId: null }));
+    expect(h.runs.get("run1")).toMatchObject({ status: "error", error: "The isolated Runner's project is unavailable" });
+    expect(h.providerLookups).toEqual([]);
+  });
+  test("a queued Happy Hour Runner refuses a reconfigured provider and skips paid fallbacks", async () => {
+    const h = harness({
+      chauffeurHappyHourModel: "cjt:gpu",
+      model: { provider: "cjt", model: "gpu", fallbacks: [{ provider: "paid", model: "direct" }] },
+    });
+    await h.run(h.jobFor({ principalId: null }));
+    expect(h.providerLookups).toEqual(["cjt"]);
+    expect(h.runs.get("run1")).toMatchObject({ status: "error", error: "The pinned Happy Hour GPU provider is unavailable." });
+  });
   test("the run is created with the job's subject and acts as its principal and run", async () => {
     const h = harness();
     const subject: RunSubject = { principalId: "owner", cap: ["agent:*"], originRunId: "run0" };

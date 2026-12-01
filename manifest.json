@@ -6,7 +6,7 @@
   "description": "Run queue, provider bridging, fallbacks, slash commands and the model catalog.",
   "valet": "^0.1.1",
   "main": "./src/index.ts",
-  "provides": ["settings@2"],
+  "provides": ["settings@2", "agent-workspace@1"],
   "requires": ["inference@1", "context@1"],
   "optionalRequires": ["tools@1"],
   "acl": {
@@ -88,6 +88,19 @@
                   },
                   "addLabel": "Add folder",
                   "default": []
+                }
+              },
+              {
+                "id": "maxRunCost",
+                "label": "Cost budget per turn",
+                "summary": "USD a single turn may spend before it stops with an error. Unset or 0 leaves it unbounded, so a turn can take as many tool steps as it needs. Uses each model's catalog price; a model with no price is never stopped by it.",
+                "advanced": true,
+                "input": {
+                  "type": "number",
+                  "min": 0,
+                  "step": 0.5,
+                  "unit": "USD",
+                  "default": 0
                 }
               },
               {

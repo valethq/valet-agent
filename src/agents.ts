@@ -1,4 +1,4 @@
-import type { AgentProvider, AgentSession, ModelOptions } from "@valethq/sdk";
+import type { AgentProvider, AgentSession, ModelOptions, SkillSummary } from "@valethq/sdk";
 import type { AgentCtx } from "./env";
 import type { ToolRouter } from "./surface";
 
@@ -9,6 +9,7 @@ export interface AgentEntry {
   session: AgentSession;
   needsPreamble: boolean;
   notedCompactions: number;
+  skills?: SkillSummary[];
 }
 
 const sameOptions = (a: ModelOptions, b: ModelOptions): boolean => a.effort === b.effort && a.fast === b.fast;
@@ -31,6 +32,10 @@ export class AgentSessions {
     model: string,
     options: ModelOptions = {},
   ): Promise<AgentEntry> {
+    if (this.#ctx.store.sessions.get(sessionId)?.settings?.chauffeurWorktree === true &&
+        !("supportsRunnerWorktree" in provider && provider.supportsRunnerWorktree === true)) {
+      throw new Error(`The ${provider.label} provider does not support isolated Runner worktrees`);
+    }
     let reseed = false;
     const existing = this.#entries.get(sessionId);
     if (existing?.providerId === provider.id) {
@@ -45,7 +50,7 @@ export class AgentSessions {
     }
     await this.drop(sessionId);
     const state = this.#ctx.store.sessions.get(sessionId)?.providerState[provider.id] as
-      | { resumeId?: string }
+      | { resumeId?: string; skills?: SkillSummary[] }
       | undefined;
     const resumeId = reseed ? undefined : state?.resumeId;
     const session = await provider.open({
@@ -57,17 +62,27 @@ export class AgentSessions {
       tools: this.#tools.surface(sessionId),
       signal: this.#ctx.signal,
     });
-    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, { resumeId: session.resumeId });
-    const entry = {
+    const skills = session.resumeId === resumeId ? state?.skills : undefined;
+    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, { resumeId: session.resumeId, skills });
+    const entry: AgentEntry = {
       providerId: provider.id,
       model,
       options,
       session,
       needsPreamble: session.resumeId !== resumeId,
       notedCompactions: 0,
+      ...(skills ? { skills } : {}),
     };
     this.#entries.set(sessionId, entry);
     return entry;
+  }
+
+  rememberSkills(sessionId: string, entry: AgentEntry, skills: SkillSummary[]): void {
+    entry.skills = skills;
+    this.#ctx.store.sessions.setProviderState(sessionId, entry.providerId, {
+      resumeId: entry.session.resumeId,
+      skills,
+    });
   }
 
   async drop(sessionId: string): Promise<void> {

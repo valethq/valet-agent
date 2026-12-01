@@ -1,8 +1,9 @@
+import { sessionProject } from "./session-project";
 import type { Message, Part, Role, Run, RunSubject, Store } from "@valethq/sdk";
 import { runAgent } from "./agent-run";
 import { toContent } from "./content";
 import type { Env } from "./env";
-import { type ModelRef, refOf, resolveModel } from "./model";
+import { acceptsHappyHourPin, type ModelRef, refOf, resolveModel } from "./model";
 import { runModel } from "./model-run";
 import { PartStream } from "./parts";
 import type { Outcome, RunCtx } from "./run-types";
@@ -64,9 +65,13 @@ async function attempt(
   rc: RunCtx,
   contextWindow: { value?: number },
   used: { value?: ModelRef },
+  happyHourPin: unknown,
 ): Promise<Outcome> {
   const provider = env.ctx.scopes.maybe("inference", cand.provider);
   if (!provider) return { status: "error", error: `no inference provider "${cand.provider}"` };
+  if (!acceptsHappyHourPin(happyHourPin, cand, provider)) {
+    return { status: "error", error: "The pinned Happy Hour GPU provider is unavailable." };
+  }
   used.value = refOf(cand);
   rc.store.runs.update(rc.runId, { provider: cand.provider, model: cand.model });
   try {
@@ -88,7 +93,6 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
   const { ctx } = env;
   const session = ctx.store.sessions.get(job.sessionId);
   if (!session) return;
-  const project = ctx.store.projects.get(session.projectId);
   const { principalId } = job.subject;
   const run = (principalId ? ctx.store.as({ principalId }) : ctx.store).runs.create({
     sessionId: session.id,
@@ -101,6 +105,10 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
   store.runs.update(run.id, { status: "running" });
 
   const used: { value?: ModelRef } = {};
+  const chauffeurEvidence: RunCtx["chauffeurEvidence"] =
+    !session.parentSessionId && typeof session.settings.chauffeurGarage === "string" &&
+    job.parts.some(part => part.data.type === "custom" && part.data.kind === "valet-chauffeur/notebook@1")
+      ? {} : undefined;
   let createError = "assistant message was cancelled";
   const parts = new PartStream(store, () =>
     store.messages
@@ -118,6 +126,7 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
             if (res.cancelReason) createError = res.cancelReason;
             return undefined;
           }
+          if (chauffeurEvidence) chauffeurEvidence.messageSeq = res.message.seq;
           return res.message.id;
         },
         (error) => {
@@ -129,41 +138,43 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
   const signal = AbortSignal.any([ctx.signal, active.controller.signal]);
   const usage: Record<string, number> = {};
   const contextWindow: { value?: number } = {};
-  const rc: RunCtx = {
-    sessionId: session.id,
-    projectId: session.projectId,
-    cwd: project?.workspaceDir ?? ctx.paths.data,
-    runId: run.id,
-    triggerSeq: job.message.seq,
-    role: run.role,
-    caller: ctx.store.runs.caller(run.id),
-    content: toContent(job.parts),
-    parts,
-    signal,
-    store,
-    usage(u) {
-      for (const [k, v] of Object.entries(u)) if (typeof v === "number") usage[k] = v;
-      if (contextWindow.value) usage.contextWindow = contextWindow.value;
-      env.lastUsage.set(session.id, usage);
-      store.runs.update(run.id, { usage });
-    },
-  };
-
   const failures: { cand: ModelRef; error: string }[] = [];
   let outcome: Outcome = { status: "error", error: "no model candidates" };
   try {
+    const project = sessionProject(ctx, session);
+    const rc: RunCtx = {
+      sessionId: session.id,
+      projectId: session.projectId,
+      cwd: project?.workspaceDir ?? ctx.paths.data,
+      runId: run.id,
+      triggerSeq: job.message.seq,
+      chauffeurEvidence,
+      role: run.role,
+      caller: ctx.store.runs.caller(run.id),
+      content: toContent(job.parts),
+      parts,
+      signal,
+      store,
+      usage(u) {
+        for (const [k, v] of Object.entries(u)) if (typeof v === "number") usage[k] = v;
+        if (contextWindow.value) usage.contextWindow = contextWindow.value;
+        env.lastUsage.set(session.id, usage);
+        store.runs.update(run.id, { usage });
+      },
+    };
     const resolved = resolveModel(session, project, ctx.config);
     const setting = {
       ...env.catalog.normalize(resolved),
       fallbacks: resolved.fallbacks.map((f) => env.catalog.normalize(f)),
     };
-    for (const cand of [setting, ...setting.fallbacks]) {
+    const pin = session.settings.chauffeurHappyHourModel;
+    for (const cand of pin === undefined ? [setting, ...setting.fallbacks] : [setting]) {
       if (signal.aborted) {
         outcome = { status: "cancelled" };
         break;
       }
-      outcome = await attempt(env, cand, rc, contextWindow, used);
-      if (outcome.status !== "error" || parts.output) break;
+      outcome = await attempt(env, cand, rc, contextWindow, used, pin);
+      if (outcome.status !== "error" || parts.output || rc.toolAuthorized) break;
       failures.push({ cand, error: outcome.error });
       ctx.log.warn("model attempt failed, trying next fallback", { runId: run.id, error: outcome.error });
     }

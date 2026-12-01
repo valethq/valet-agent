@@ -55,7 +55,8 @@ describe("present tool", () => {
     writeFileSync(join(ws, "out/a.txt"), "a");
     writeFileSync(join(ws, "out/sub/b.txt"), "b");
     writeFileSync(join(ws, "out/.env"), "secret");
-    symlinkSync(join(ws, "out/a.txt"), join(ws, "out/link.txt"));
+    if (process.platform === "win32") symlinkSync(join(ws, "out/sub"), join(ws, "out/link"), "junction");
+    else symlinkSync(join(ws, "out/a.txt"), join(ws, "out/link.txt"));
     const res = await harness().run(ws, { path: "out" });
     expect(presentedOf(res).map((p) => p.name)).toEqual(["out/a.txt", "out/sub/b.txt"]);
   });
@@ -64,7 +65,7 @@ describe("present tool", () => {
     const ws = tmp();
     const other = tmp();
     writeFileSync(join(other, "secret.txt"), "s");
-    symlinkSync(other, join(ws, "escape"));
+    symlinkSync(other, join(ws, "escape"), process.platform === "win32" ? "junction" : "dir");
     const h = harness();
     for (const path of [join(other, "secret.txt"), "../x", "escape/secret.txt"]) {
       const res = await h.run(ws, { path });

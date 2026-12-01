@@ -17,15 +17,18 @@ export async function listTools(
 }
 
 /** The `tool.call` gate, stamped with the run's subject when the run has a principal. */
-export function emitToolCall(
+export async function emitToolCall(
   ctx: AgentCtx,
   rc: RunCtx,
   call: { callId: string; name: string; input: unknown },
 ) {
   const principalId = rc.caller.actor?.principalId;
-  return ctx.events.emit(
+  const gate = await ctx.events.emit(
     "tool.call",
     { callId: call.callId, name: call.name, input: call.input, runId: rc.runId, role: rc.role },
     principalId ? { as: { principalId, runId: rc.runId } } : undefined,
   );
+  // A provider can act before reporting a tool part, so do not replay an authorized call.
+  if (!gate.cancelled) rc.toolAuthorized = true;
+  return gate;
 }

@@ -16,9 +16,19 @@ import { subagentTool } from "./subagent";
 import { SUBAGENT_END } from "./subagent-notify";
 import { placeholderPatch } from "./title";
 import { rewriteLegacyRefs } from "./legacy";
+import { sessionProject } from "./session-project";
 
 export default definePlugin<AgentConfig>({
   activate(ctx) {
+    ctx.scopes.define({ name: "agent-workspace", version: 1, cardinality: "one" });
+    ctx.scopes.provide("agent-workspace", {
+      directory(sessionId) {
+        const session = ctx.store.sessions.get(sessionId);
+        const project = session && sessionProject(ctx, session);
+        if (!project) throw new Error("The session workspace is unavailable");
+        return project.workspaceDir;
+      },
+    });
     const ownTools = (): ToolDefinition[] => [
       presentTool(ctx) as ToolDefinition,
       subagentTool(ctx, queue, catalog) as ToolDefinition,

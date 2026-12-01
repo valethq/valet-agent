@@ -1,4 +1,4 @@
-import type { ModelRef, Project, Session } from "@valethq/sdk";
+import type { InferenceProvider, ModelRef, Project, Session } from "@valethq/sdk";
 import type { CatalogRow } from "./catalog";
 
 export type { ModelRef };
@@ -22,9 +22,20 @@ export interface AgentConfig {
   presentConfine?: boolean;
   /** Directories besides the project workspace that the present tool may read from. */
   presentRoots?: string[];
+  /** USD one run may spend before it stops with an error. Unset or 0 leaves it unbounded. Needs the model's
+   * catalog price, so an unpriced model is never stopped by it. */
+  maxRunCost?: number;
 }
 
 export const DEFAULT_MODEL: ModelRef = { provider: "devin-cli", model: "claude-opus-5-5", effort: "medium" };
+
+/** Check the actual provider instance at dispatch: an endpoint may have been reconfigured since admission. */
+export function acceptsHappyHourPin(pin: unknown, ref: ModelRef, provider: InferenceProvider): boolean {
+  return pin === undefined || (
+    pin === `${ref.provider}:${ref.model}` && provider.kind === "model" &&
+    "happyHourAvailability" in provider && typeof provider.happyHourAvailability === "function"
+  );
+}
 
 export const isModelRef = (v: unknown): v is ModelRef & { fallbacks?: unknown } =>
   typeof v === "object" &&

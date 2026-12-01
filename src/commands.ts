@@ -1,9 +1,10 @@
+import { sessionProject } from "./session-project";
 import { type Caller, can, type Part, sessionResource } from "@valethq/sdk";
 import { compactHarness, compactWithValet } from "./compactions";
 import type { Env } from "./env";
 import { forkSession } from "./fork";
 import { modelLabel } from "./labels";
-import { parseRef, resolveModel } from "./model";
+import { acceptsHappyHourPin, parseRef, resolveModel } from "./model";
 import { moveDenied, moveSession } from "./move";
 import type { RunQueue } from "./queue";
 
@@ -90,10 +91,13 @@ const COMMANDS: Record<string, Command> = {
     const session = store.sessions.get(sessionId);
     if (!session) return "Unknown session.";
     if (queue.snapshot(sessionId).activeRunId) return "A turn is running. Compact once it finishes.";
-    const project = store.projects.get(session.projectId);
+    const project = sessionProject(env.ctx, session);
     const cand = env.catalog.normalize(resolveModel(session, project, env.ctx.config));
     const provider = env.ctx.scopes.maybe("inference", cand.provider);
     if (!provider) return `Compaction failed: no inference provider "${cand.provider}".`;
+    if (!acceptsHappyHourPin(session.settings.chauffeurHappyHourModel, cand, provider)) {
+      return "Compaction requires this Runner’s pinned Happy Hour GPU provider.";
+    }
     const info = await env.catalog.info(cand);
     // Compaction runs after this returns: the send must not wait on it, or the client times out and resends.
     const cwd = project?.workspaceDir ?? env.ctx.paths.data;

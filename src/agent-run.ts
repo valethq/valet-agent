@@ -5,6 +5,7 @@ import { historyNote } from "./history";
 import { runOptions } from "./catalog";
 import type { ModelRef } from "./model";
 import type { Outcome, RunCtx } from "./run-types";
+import { skillNote } from "./skill-note";
 import { emitToolCall } from "./tools";
 
 /** Runs one agent turn with the session's tools bound to this run. */
@@ -32,19 +33,28 @@ async function promptAgent(
 ): Promise<Outcome> {
   const { ctx } = env;
   const entry = await env.agents.acquire(provider, rc.sessionId, rc.cwd, cand.model, runOptions(cand, info));
-  const preamble = entry.needsPreamble
-    ? await ctx.scopes.get("context").preamble({
-        sessionId: rc.sessionId,
-        role: rc.role,
-        model: { id: info.id, contextWindow: info.contextWindow || undefined },
-      })
-    : undefined;
+  const context = ctx.scopes.get("context");
+  const request = {
+    sessionId: rc.sessionId,
+    role: rc.role,
+    model: { id: info.id, contextWindow: info.contextWindow || undefined },
+  };
+  const catalog = await context.agentContext?.({
+    ...request,
+    runId: rc.runId,
+    providerId: provider.id,
+    initial: entry.needsPreamble,
+  });
+  const preamble =
+    catalog?.preamble ?? (entry.needsPreamble && !catalog ? await context.preamble(request) : undefined);
+  const delta = catalog && !entry.needsPreamble ? skillNote(entry.skills ?? [], catalog.skills) : undefined;
   const compactions = harnessCompactions(rc.store, rc.sessionId);
   const note = compactions.length > entry.notedCompactions;
   const history = entry.needsPreamble ? historyNote(rc.store, rc.sessionId, rc.triggerSeq) : undefined;
   const content = [
     ...(history ? [history] : []),
     ...(note ? [compactionNote(compactions)] : []),
+    ...(delta ? [delta] : []),
     ...rc.content,
   ];
   if (note) entry.notedCompactions = compactions.length;
@@ -103,6 +113,7 @@ async function promptAgent(
           finishCancelled = ev.reason === "cancelled";
           if (rc.signal.aborted || ev.reason === "cancelled") return { status: "cancelled" };
           if (ev.reason === "error") return { status: "error", error: ev.error ?? "agent error" };
+          if (catalog) env.agents.rememberSkills(rc.sessionId, entry, catalog.skills);
           return { status: "stop" };
       }
     }

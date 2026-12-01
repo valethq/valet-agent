@@ -4,6 +4,41 @@ import { isNotification } from "./content";
 const MAX_CHARS = 60_000;
 const TOOL_OUTPUT_CHARS = 2_000;
 const label: Record<string, string> = { user: "User", assistant: "Assistant" };
+const turnKinds = new Set([
+  "valet-chauffeur/role@1",
+  "valet-chauffeur/notebook@1",
+  "valet-chauffeur/working-context@1",
+]);
+const notebookTool = /(?:^|__|[^\w])garage_notebook(?:$|[^\w])/;
+
+function turnScoped(data: PartData): boolean {
+  if (data.type === "custom") return turnKinds.has(data.kind);
+  return data.type === "tool-call" && (notebookTool.test(data.name) || notebookTool.test(data.title ?? ""));
+}
+
+// An earlier run can complete after the operator already submitted the current queued turn.
+function previousTurns(store: Store, sessionId: string, beforeSeq: number) {
+  const entries = store.messages.list(sessionId);
+  const requests = new Set(
+    entries.filter(({ message }) => message.seq < beforeSeq).map(({ message }) => message.id),
+  );
+  const replies = new Map<string, typeof entries>();
+  const timeline: typeof entries = [];
+  for (const entry of entries) {
+    const { message } = entry;
+    if (message.role === "assistant" && message.runId) {
+      const parent = store.runs.get(message.runId)?.triggerMessageId;
+      if (parent && requests.has(parent)) {
+        const group = replies.get(parent) ?? [];
+        group.push(entry);
+        replies.set(parent, group);
+        continue;
+      }
+    }
+    if (message.seq < beforeSeq) timeline.push(entry);
+  }
+  return timeline.flatMap((entry) => [entry, ...(replies.get(entry.message.id) ?? [])]);
+}
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -24,12 +59,32 @@ const toolLine = (data: Extract<PartData, { type: "tool-call" }>): string =>
  * turns (a fork, a move, or a reseed). Starts after the latest valet summary. Undefined when there is nothing before.
  */
 export function historyNote(store: Store, sessionId: string, beforeSeq: number): ModelContent | undefined {
-  const entries = store.messages.list(sessionId, { beforeSeq });
+  const entries = previousTurns(store, sessionId, beforeSeq);
+  const firstScoped = entries.reduce(
+    (seq, { message, parts }) =>
+      parts.some(({ data }) => turnScoped(data)) ? Math.min(seq, message.seq) : seq,
+    Infinity,
+  );
   let summary: { text: string; through: number } | undefined;
-  for (const { parts } of entries)
-    for (const { data } of parts)
-      if (data.type === "compaction" && data.status === "completed" && data.summary)
+  for (const { message, parts } of entries)
+    for (const { data } of parts) {
+      if (
+        data.type !== "compaction" ||
+        data.status !== "completed" ||
+        !data.summary ||
+        data.coversThroughSeq >= beforeSeq
+      )
+        continue;
+      // A pre-upgrade summary may quote private tool calls or now-superseded standing instructions.
+      if (
+        data.coversThroughSeq < firstScoped ||
+        (data.by === "valet" &&
+          message.role === "system" &&
+          message.origin?.platform === "system" &&
+          message.meta.chauffeurContextFiltered === true)
+      )
         summary = { text: data.summary, through: data.coversThroughSeq };
+    }
   const lines: string[] = [];
   for (const { message, parts } of entries) {
     if (summary && message.seq <= summary.through) continue;
@@ -37,6 +92,7 @@ export function historyNote(store: Store, sessionId: string, beforeSeq: number):
       continue;
     const text = parts
       .flatMap(({ data }) => {
+        if (turnScoped(data)) return [];
         if (data.type === "text" || data.type === "custom") return [data.text];
         if (data.type === "tool-call") return [toolLine(data)];
         return [];
