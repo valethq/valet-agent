@@ -1,4 +1,4 @@
-import { definePlugin, type ToolDefinition } from "@valethq/sdk";
+import { definePlugin, type MessageDelivery, type ToolDefinition } from "@valethq/sdk";
 import { AgentSessions } from "./agents";
 import { Catalog } from "./catalog";
 import { registerCommands } from "./commands";
@@ -6,6 +6,8 @@ import { isNotification } from "./content";
 import { agentMeta } from "./copy";
 import type { Env } from "./env";
 import { registerHttp } from "./http";
+import { Interactions } from "./interactions";
+import { provideAgent } from "./scope";
 import { ToolRouter } from "./surface";
 import type { AgentConfig } from "./model";
 import { presentTool } from "./present";
@@ -30,6 +32,8 @@ export default definePlugin<AgentConfig>({
       agents: new AgentSessions(ctx, tools),
       catalog,
       tools,
+      interactions: new Interactions(),
+      compactions: new Map(),
       lastUsage: new Map(),
       ownTools,
     };
@@ -40,6 +44,7 @@ export default definePlugin<AgentConfig>({
     registerCommands(env, queue);
     registerHttp(env, queue);
     registerSettings(ctx, catalog, ownTools);
+    provideAgent(env, queue);
 
     ctx.events.after("message.create", (e) => {
       const { message, parts } = e.payload;
@@ -47,22 +52,37 @@ export default definePlugin<AgentConfig>({
       if (e.cancelled || (message.role !== "user" && !notification) || message.status !== "complete") return;
       const meta = agentMeta(message);
       if (meta.copiedFrom) return; // forks and moves copy history; they never rerun it
-      const start = startFor(ctx.store, message, e.caller, notification || meta.parentRunId !== undefined);
+      const start = startFor(
+        ctx.store,
+        message,
+        queue.replyCaller(message, e.caller),
+        notification || meta.parentRunId !== undefined,
+      );
       if ("refused" in start) {
         ctx.log.warn("derived run refused", { sessionId: message.sessionId, reason: start.refused });
         queue.refuse(message.sessionId, message.id);
         return;
       }
-      queue.enqueue({ sessionId: message.sessionId, message, parts, ...start });
+      const delivery = message.meta.delivery as MessageDelivery | undefined;
+      queue.enqueue({
+        sessionId: message.sessionId,
+        message,
+        parts,
+        ...start,
+        ...(delivery === undefined ? {} : { delivery }),
+      });
     });
 
     ctx.events.after("run.cancel", (e) => {
       if (!e.cancelled) queue.abort(e.payload.runId);
     });
 
-    ctx.events.after("session.delete", (e) => {
+    ctx.events.after("session.delete", async (e) => {
       if (e.cancelled) return;
       queue.dropSession(e.payload.session.id);
+      await env.interactions.expire(e.payload.session.id).catch((error: unknown) => {
+        ctx.log.warn("could not persist interaction expiry after session deletion", { error: String(error) });
+      });
       env.tools.forget(e.payload.session.id);
       void env.agents.drop(e.payload.session.id);
     });

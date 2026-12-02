@@ -4,10 +4,13 @@ import type { ToolRouter } from "./surface";
 
 export interface AgentEntry {
   providerId: string;
+  cwd: string;
   model: string;
   options: ModelOptions;
   session: AgentSession;
   needsPreamble: boolean;
+  historyResumeId: string;
+  historyThrough?: number;
   notedCompactions: number;
 }
 
@@ -33,7 +36,7 @@ export class AgentSessions {
   ): Promise<AgentEntry> {
     let reseed = false;
     const existing = this.#entries.get(sessionId);
-    if (existing?.providerId === provider.id) {
+    if (existing?.providerId === provider.id && existing.cwd === cwd) {
       if (existing.model === model && sameOptions(existing.options, options)) return existing;
       if (existing.session.setModel) {
         await existing.session.setModel(model, options);
@@ -45,9 +48,11 @@ export class AgentSessions {
     }
     await this.drop(sessionId);
     const state = this.#ctx.store.sessions.get(sessionId)?.providerState[provider.id] as
-      | { resumeId?: string }
+      | { resumeId?: string; cwd?: string; historyThrough?: number }
       | undefined;
-    const resumeId = reseed ? undefined : state?.resumeId;
+    // spec-gap: a resume id without a history checkpoint or workspace cannot be reused safely.
+    const resumeId =
+      reseed || state?.historyThrough === undefined || state.cwd !== cwd ? undefined : state.resumeId;
     const session = await provider.open({
       sessionId,
       cwd,
@@ -57,17 +62,37 @@ export class AgentSessions {
       tools: this.#tools.surface(sessionId),
       signal: this.#ctx.signal,
     });
-    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, { resumeId: session.resumeId });
+    const resumed = session.resumeId === resumeId;
+    const historyThrough = resumed ? state?.historyThrough : undefined;
+    this.#ctx.store.sessions.setProviderState(sessionId, provider.id, {
+      resumeId: session.resumeId,
+      cwd,
+      historyThrough,
+    });
     const entry = {
       providerId: provider.id,
+      cwd,
       model,
       options,
       session,
-      needsPreamble: session.resumeId !== resumeId,
+      needsPreamble: !resumed,
+      historyResumeId: session.resumeId,
+      historyThrough,
       notedCompactions: 0,
     };
     this.#entries.set(sessionId, entry);
     return entry;
+  }
+
+  checkpoint(sessionId: string, entry: AgentEntry, through: number | undefined): void {
+    const resumeId = entry.session.resumeId;
+    entry.historyResumeId = resumeId;
+    entry.historyThrough = through;
+    this.#ctx.store.sessions.setProviderState(sessionId, entry.providerId, {
+      resumeId,
+      cwd: entry.cwd,
+      historyThrough: through,
+    });
   }
 
   async drop(sessionId: string): Promise<void> {

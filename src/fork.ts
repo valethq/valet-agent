@@ -34,9 +34,17 @@ export async function cloneSession(
 }
 
 /** A new session in the same project holding the chat up to and including `messageId` (default: the latest message). */
-export async function forkSession(store: Store, sessionId: string, messageId?: string): Promise<Session> {
+export async function forkSession(
+  store: Store,
+  sessionId: string,
+  messageId?: string,
+  projectId?: string,
+  title?: string,
+): Promise<Session> {
   const source = store.sessions.get(sessionId);
   if (!source) throw new Error("unknown session");
+  const destination = projectId ?? source.projectId;
+  if (projectId !== undefined && !store.projects.get(projectId)) throw new Error("unknown project");
   const entries = store.messages.list(sessionId);
   const at = messageId === undefined ? entries.at(-1) : entries.find((e) => e.message.id === messageId);
   if (!at) throw new Error(messageId === undefined ? "the session has no messages" : "unknown message");
@@ -45,10 +53,12 @@ export async function forkSession(store: Store, sessionId: string, messageId?: s
     store,
     source,
     {
-      projectId: source.projectId,
-      ...(source.title === null ? {} : { title: `${source.title} (fork)` }),
+      projectId: destination,
+      ...(title !== undefined ? { title } : source.title === null ? {} : { title: `${source.title} (fork)` }),
       settings: agentSettings(source.settings, { forkedFrom: { sessionId, messageId: at.message.id } }),
-      ...(source.parentSessionId === null ? {} : { parentSessionId: source.parentSessionId }),
+      ...(source.parentSessionId && store.sessions.get(source.parentSessionId)?.projectId === destination
+        ? { parentSessionId: source.parentSessionId }
+        : {}),
     },
     at.message.seq,
   );

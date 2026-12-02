@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type {
   AgentEvent,
   AgentProvider,
+  AgentSession,
+  InferenceRequest,
   InferenceChunk,
   ModelInfo,
   ModelMessage,
@@ -10,6 +12,7 @@ import type {
 } from "@valethq/sdk";
 import { runAgent } from "../src/agent-run";
 import { compactHarness, compactWithValet, CompactionRecorder } from "../src/compactions";
+import { Interactions } from "../src/interactions";
 import type { Env } from "../src/env";
 import { runModel } from "../src/model-run";
 import type { RunCtx } from "../src/run-types";
@@ -36,6 +39,7 @@ async function summarize(list: InferenceChunk[], signal = new AbortController().
     },
   } as unknown as ModelProvider;
   const env = {
+    interactions: new Interactions(),
     ctx: {
       scopes: {
         get: () => ({
@@ -51,6 +55,47 @@ async function summarize(list: InferenceChunk[], signal = new AbortController().
 }
 
 describe("summary finish", () => {
+  test("a large transcript is summarized in bounded requests with the earlier summary", async () => {
+    const inputs: string[] = [];
+    const transcript = "A long first line.\n".repeat(400) + "final line";
+    const model = {
+      async *stream(req: InferenceRequest) {
+        expect(req.system).toContain("Focus on decisions.");
+        const content = (req.messages[0]?.content ?? [])[0];
+        if (content?.type === "text") inputs.push(content.text);
+        yield { type: "text-delta", text: `summary ${inputs.length}` };
+        yield { type: "finish", reason: "stop" };
+      },
+    } as unknown as ModelProvider;
+    let result = "";
+    const env = {
+      ctx: {
+        scopes: {
+          get: () => ({
+            compact: async (req: { summarize(text: string): Promise<string> }) => {
+              result = await req.summarize(transcript);
+            },
+          }),
+        },
+      },
+    } as unknown as Env;
+    await compactWithValet(
+      env,
+      model,
+      REF,
+      INFO,
+      "s",
+      "manual",
+      new AbortController().signal,
+      "Focus on decisions.",
+    );
+    expect(inputs.length).toBeGreaterThan(1);
+    expect(inputs.every((input) => input.length <= INFO.contextWindow * 2)).toBe(true);
+    expect(inputs[1]).toStartWith("Earlier summary:\nsummary 1");
+    expect(inputs.at(-1)).toEndWith("final line");
+    expect(result).toBe(`summary ${inputs.length}`);
+  });
+
   test("a stop finish is returned, trimmed", async () => {
     const text = await summarize(
       chunks(
@@ -103,6 +148,7 @@ describe("summary finish", () => {
       },
     } as unknown as ModelProvider;
     const env = {
+      interactions: new Interactions(),
       ctx: {
         scopes: {
           get: () => ({
@@ -130,6 +176,7 @@ describe("summary finish", () => {
       },
     } as unknown as ModelProvider;
     const env = {
+      interactions: new Interactions(),
       ctx: {
         scopes: {
           get: () => ({
@@ -171,6 +218,7 @@ function modelHarness(opts: {
   const ended: string[] = [];
   const signal = opts.signal ?? new AbortController().signal;
   const env = {
+    interactions: new Interactions(),
     ctx: {
       scopes: {
         get: () => ({
@@ -383,13 +431,20 @@ describe("model run", () => {
   });
 });
 
-function setupAgent(prompt: () => AsyncIterable<AgentEvent>, signal = new AbortController().signal) {
+function setupAgent(
+  prompt: AgentSession["prompt"],
+  signal = new AbortController().signal,
+  historyThrough?: number,
+) {
   const chat: PartData[] = [];
   const ends: { status: string; error?: string }[] = [];
   const env = {
+    interactions: new Interactions(),
     ctx: {
+      events: { emit: async () => ({ cancelled: true }) },
       scopes: {
         get: () => ({
+          preamble: async () => "Restored instructions",
           compactionStart: async (req: { by: string }) => {
             chat.push({ type: "compaction", by: req.by, status: "in_progress", coversThroughSeq: 0 });
             return { compactionId: "c1" };
@@ -408,14 +463,17 @@ function setupAgent(prompt: () => AsyncIterable<AgentEvent>, signal = new AbortC
         providerId: "p",
         model: "m",
         needsPreamble: false,
+        historyResumeId: "native",
+        historyThrough,
         notedCompactions: 0,
-        session: { prompt },
+        session: { prompt, resumeId: "native" },
       }),
     },
     tools: { async enter() {}, leave() {} },
   } as unknown as Env;
   const rc = {
     sessionId: "s",
+    caller: { plugin: "fixture" },
     content: [{ type: "text", text: "hi" }],
     signal,
     store: { messages: { list: () => [] } },
@@ -430,6 +488,42 @@ function setupAgent(prompt: () => AsyncIterable<AgentEvent>, signal = new AbortC
 }
 
 describe("agent run", () => {
+  test("policy refusal resolves a provider permission request without a cancel callback", async () => {
+    const choices: unknown[] = [];
+    const harness = setupAgent(async function* () {
+      yield {
+        type: "interaction",
+        request: {
+          kind: "permission",
+          title: "Confirm",
+          options: [{ id: "reject_once", label: "Deny", tone: "deny" }],
+        },
+        respond: (choice) => {
+          choices.push(choice);
+        },
+      };
+      yield { type: "finish", reason: "stop" };
+    });
+    expect(await harness.run()).toMatchObject({ status: "stop" });
+    expect(choices).toEqual([{ type: "option", optionId: "reject_once" }]);
+  });
+
+  test("a replacement native session receives the preamble even on a resumed turn", async () => {
+    const harness = setupAgent(
+      async function* (input) {
+        expect(input.preamble).toBeUndefined();
+        expect(await input.reseed?.()).toEqual([
+          { type: "text", text: "Restored instructions" },
+          { type: "text", text: "hi" },
+        ]);
+        yield { type: "finish", reason: "stop" };
+      },
+      undefined,
+      4,
+    );
+    expect(await harness.run()).toMatchObject({ status: "stop" });
+  });
+
   test("an aborted run is cancelled for every finish reason", async () => {
     for (const reason of ["stop", "length", "error"] as const) {
       const ac = new AbortController();
@@ -469,7 +563,7 @@ describe("agent run", () => {
     const { run } = setupAgent(async function* () {
       yield { type: "finish", reason: "stop" };
     });
-    expect(await run()).toEqual({ status: "stop" });
+    expect(await run()).toMatchObject({ status: "stop", checkpoint: expect.any(Function) });
   });
 
   test("a finish error is still an error", async () => {
@@ -509,7 +603,7 @@ describe("agent run", () => {
       yield { type: "compaction-end", status: "completed" };
       yield { type: "finish", reason: "stop" };
     });
-    expect(await run()).toEqual({ status: "stop" });
+    expect(await run()).toMatchObject({ status: "stop", checkpoint: expect.any(Function) });
     expect(chat[0]).toMatchObject({ status: "completed" });
     expect(ends).toEqual([{ status: "completed" }]);
   });
@@ -541,6 +635,7 @@ describe("compaction recorder", () => {
   test("a harness compact that throws closes the marker", async () => {
     const chat: PartData[] = [];
     const env = {
+      interactions: new Interactions(),
       ctx: {
         signal: new AbortController().signal,
         scopes: {
@@ -581,6 +676,7 @@ describe("compaction recorder", () => {
     const chat: PartData[] = [];
     const ends: string[] = [];
     const env = {
+      interactions: new Interactions(),
       ctx: {
         signal: new AbortController().signal,
         scopes: {
@@ -611,7 +707,7 @@ describe("compaction recorder", () => {
         }),
       },
     } as unknown as Env;
-    expect(await compactHarness(env, provider, REF, INFO, "s", "/tmp", undefined)).toBeUndefined();
+    expect(await compactHarness(env, provider, REF, INFO, "s", "/tmp", undefined)).toEqual({});
     expect(chat[0]).toMatchObject({ status: "completed" });
     expect(ends).toEqual(["completed"]);
   });

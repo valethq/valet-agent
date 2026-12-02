@@ -138,7 +138,7 @@ describe("move", () => {
   const inProject = async (projectId: string): Promise<Json[]> =>
     (await k.api(`/api/core/sessions?projectId=${projectId}`)).body;
 
-  test("moves a session and its subagent tree, copying messages", async () => {
+  test("moves a session and its subagent tree in place", async () => {
     const parent = await create(projectA, { title: "Chat" });
     await send(parent, "hi");
     await idle(parent);
@@ -155,22 +155,23 @@ describe("move", () => {
       projectId: projectB,
       title: "Chat",
       parentSessionId: null,
-      settings: { agent: { movedFrom: { sessionId: parent, projectId: projectA } } },
+      id: parent,
     });
     expect((await messages(res.body.id)).map(textOf)).toEqual(["hi", "Hello, hi", "again", "Hello, again"]);
 
     const kids = (await inProject(projectB)).filter((s) => s.parentSessionId === res.body.id);
     expect(kids.map((s) => s.title)).toEqual(["Kid"]);
     const kid = kids[0] as Json;
-    expect(kid.settings.agent.movedFrom).toEqual({ sessionId: child, projectId: projectA });
+    expect(kid.id).toBe(child);
     expect((await messages(kid.id)).map(textOf)).toEqual(["yo", "Hello, yo"]);
     const nests = (await inProject(projectB)).filter((s) => s.parentSessionId === kid.id);
     expect(nests.map((s) => s.title)).toEqual(["Nest"]);
-    expect((await messages(nests[0].id)).map(textOf)).toEqual([]);
+    expect(nests[0].id).toBe(nest);
+    expect((await messages(nest)).map(textOf)).toEqual([]);
 
-    expect((await sessionOf(parent)).status).toBe(404);
-    expect((await sessionOf(child)).status).toBe(404);
-    expect((await sessionOf(nest)).status).toBe(404);
+    expect((await sessionOf(parent)).body.projectId).toBe(projectB);
+    expect((await sessionOf(child)).body.projectId).toBe(projectB);
+    expect((await sessionOf(nest)).body.projectId).toBe(projectB);
   });
 
   test("drops a child's parent link when the parent stays in the old project", async () => {
@@ -180,7 +181,7 @@ describe("move", () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ projectId: projectB, title: "Child", parentSessionId: null });
     expect((await sessionOf(parent)).status).toBe(200);
-    expect((await sessionOf(child)).status).toBe(404);
+    expect((await sessionOf(child)).body.projectId).toBe(projectB);
   });
 
   test("keeps a child's parent link when that parent is already in the destination", async () => {
@@ -190,7 +191,7 @@ describe("move", () => {
     expect(res.status).toBe(200);
     expect(res.body.parentSessionId).toBe(parent);
     expect((await sessionOf(parent)).body.projectId).toBe(projectB);
-    expect((await sessionOf(child)).status).toBe(404);
+    expect((await sessionOf(child)).body.projectId).toBe(projectB);
   });
 
   test("refuses the move while a child is running and leaves the originals", async () => {
@@ -203,14 +204,12 @@ describe("move", () => {
     expect(res.body.error.message).toContain("a turn is running");
     expect((await sessionOf(parent)).status).toBe(200);
     expect((await sessionOf(child)).body).toMatchObject({ projectId: projectA, parentSessionId: parent });
-    expect(
-      (await inProject(projectB)).find((s) => s.settings?.agent?.movedFrom?.sessionId === parent),
-    ).toBeUndefined();
+    expect((await inProject(projectB)).find((s) => s.id === parent)).toBeUndefined();
     await send(child, "/stop");
     await idle(child);
   });
 
-  test("a refused delete midway keeps every chat", async () => {
+  test("a denied move leaves the entire tree and history in place", async () => {
     const parent = await create(projectA, { title: "Partial" });
     await send(parent, "from-parent");
     await idle(parent);
@@ -221,7 +220,7 @@ describe("move", () => {
     await send(nest, "from-nest");
     await idle(nest);
     const block = () =>
-      k.api("/plugins/valet-fixture-guard/block-delete", {
+      k.api("/plugins/valet-fixture-guard/block-move", {
         method: "POST",
         body: { sessionId: parent },
       });
@@ -229,27 +228,18 @@ describe("move", () => {
     try {
       const res = await move(parent, projectB);
       expect(res.status).toBe(400);
-      expect(res.body.error.message).toContain("move was partial");
-
-      expect((await messages(parent)).map(textOf)).toEqual(["from-parent", "Hello, from-parent"]);
-      expect((await sessionOf(child)).status).toBe(404);
-      expect((await sessionOf(nest)).status).toBe(404);
-
-      const copies = (await inProject(projectB)).filter((s) =>
-        [child, nest].includes(s.settings?.agent?.movedFrom?.sessionId),
-      );
-      const kid = copies.find((s) => s.settings.agent.movedFrom.sessionId === child) as Json;
-      const grand = copies.find((s) => s.settings.agent.movedFrom.sessionId === nest) as Json;
-      expect(kid.title).toBe("Partial kid");
-      expect(kid.parentSessionId).toBeNull();
-      expect((await messages(kid.id)).map(textOf)).toEqual(["from-child", "Hello, from-child"]);
-      expect(grand.parentSessionId).toBe(kid.id);
-      expect((await messages(grand.id)).map(textOf)).toEqual(["from-nest", "Hello, from-nest"]);
-      expect(
-        (await inProject(projectB)).find((s) => s.settings?.agent?.movedFrom?.sessionId === parent),
-      ).toBeUndefined();
+      expect(res.body.error.message).toContain("fixture refused this move");
+      for (const [id, text] of [
+        [parent, "from-parent"],
+        [child, "from-child"],
+        [nest, "from-nest"],
+      ] as const) {
+        expect((await sessionOf(id)).body.projectId).toBe(projectA);
+        expect((await messages(id)).map(textOf)).toEqual([text, `Hello, ${text}`]);
+      }
+      expect((await inProject(projectB)).some((s) => [parent, child, nest].includes(s.id))).toBe(false);
     } finally {
-      await k.api("/plugins/valet-fixture-guard/block-delete", { method: "POST", body: {} });
+      await k.api("/plugins/valet-fixture-guard/block-move", { method: "POST", body: {} });
     }
   });
 });

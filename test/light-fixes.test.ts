@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Part, Store } from "@valethq/sdk";
+import type { Store } from "@valethq/sdk";
 import { copyMessages } from "../src/copy";
 import { presentedOf, presentTool } from "../src/present";
 import type { AgentCtx } from "../src/env";
@@ -47,42 +47,17 @@ describe("light fixes", () => {
     expect(presentedOf(await invoke(ws, "ok.txt"))).toHaveLength(1);
   });
 
-  test("A4: copyMessages maps in-flight tool-call status to cancelled", async () => {
-    const source = "src";
-    const dest = "dst";
-    const parts = [
-      {
-        type: "tool-call",
-        idx: 0,
-        data: { type: "tool-call", callId: "c1", name: "x", status: "running", input: null },
-      },
-      {
-        type: "tool-call",
-        idx: 1,
-        data: { type: "tool-call", callId: "c2", name: "y", status: "pending", input: null },
-      },
-      {
-        type: "tool-call",
-        idx: 2,
-        data: { type: "tool-call", callId: "c3", name: "z", status: "done", input: null },
-      },
-    ] as Part[];
-    const created: { parts: unknown[] }[] = [];
+  test("copies history through the Core primitive without recreating input", async () => {
+    const copies: unknown[] = [];
     const store = {
       messages: {
-        list: (id: string) =>
-          id === source ? [{ message: { seq: 1, id: "m1", status: "complete", meta: {} }, parts }] : [],
-        create: async (body: { parts: unknown[] }) => {
-          created.push(body);
-          return { message: { id: "n1" } };
+        copy: async (input: unknown) => {
+          copies.push(input);
+          return { copied: 1 };
         },
       },
     } as unknown as Store;
-    await copyMessages(store, source, dest, 1);
-    if (created[0] === undefined) throw new Error("nothing was copied");
-    const copied = created[0].parts as { status: string }[];
-    expect(copied[0]?.status).toBe("cancelled");
-    expect(copied[1]?.status).toBe("cancelled");
-    expect(copied[2]?.status).toBe("done");
+    expect(await copyMessages(store, "src", "dst", 1)).toBe(1);
+    expect(copies).toEqual([{ fromSessionId: "src", toSessionId: "dst", throughSeq: 1 }]);
   });
 });

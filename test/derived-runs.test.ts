@@ -51,6 +51,6 @@ describe("runs and their subjects (kernel)", () => {
     queue.onFinished((f) => finished.push(f));
     queue.refuse("ses", "msg");
     expect(finished).toEqual([{ sessionId: "ses", messageId: "msg" }]);
-    expect(queue.snapshot("ses")).toEqual({ queued: 0 });
+    expect(queue.snapshot("ses")).toEqual({ queued: 0, pendingInputs: [] });
   });
 });

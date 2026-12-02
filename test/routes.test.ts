@@ -53,6 +53,15 @@ function rig(opts: { children?: { id: string; parentSessionId: string }[]; scope
             ? { cancelled: true, cancelReason: "unknown session" }
             : Object.assign(s, patch);
         },
+        move: async (id: string, projectId: string) => {
+          const root = sessions.get(id);
+          if (!root) throw new Error("unknown session");
+          root.projectId = projectId;
+          for (const session of sessions.values()) {
+            if (session.parentSessionId === id) session.projectId = projectId;
+          }
+          return root;
+        },
         delete: async (id: string) => {
           const s = sessions.get(id);
           sessions.delete(id);
@@ -72,7 +81,7 @@ function rig(opts: { children?: { id: string; parentSessionId: string }[]; scope
   };
   registerHttp(
     { ctx, catalog: { providers: async () => [] }, lastUsage: new Map() } as unknown as Env,
-    { snapshot: () => ({ queued: 0 }) } as unknown as RunQueue,
+    { hasWork: () => false } as unknown as RunQueue,
   );
   const route = (key: string): Route => {
     const found = routes.get(key);
@@ -154,9 +163,8 @@ describe("route permissions", () => {
     expect(res.status).toBe(200);
     const moved = (await res.json()) as { id: string; projectId: string };
     expect(moved.projectId).toBe("prj_2");
-    expect(sessions.has("ses_1")).toBe(false);
-    expect(sessions.has("ses_kid")).toBe(false);
-    const child = [...sessions.values()].find((s) => s.id !== moved.id);
+    expect(moved.id).toBe("ses_1");
+    const child = sessions.get("ses_kid");
     expect(child?.projectId).toBe("prj_2");
     expect(child?.parentSessionId).toBe(moved.id);
   });

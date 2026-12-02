@@ -82,7 +82,7 @@ describe("fork", () => {
       [1, "user", "hi"],
       [2, "assistant", "Hello, hi"],
     ]);
-    expect(copied.every((e) => e.message.runId === null && e.message.meta.agent.copiedFrom)).toBe(true);
+    expect(copied.every((e) => e.message.runId === null && e.message.meta.copiedFrom)).toBe(true);
     await Bun.sleep(100);
     expect(await runsIn(res.body.id)).toBe(0);
     expect(await messages(id)).toHaveLength(4);
@@ -119,17 +119,16 @@ describe("fork", () => {
 });
 
 describe("move", () => {
-  test("copies the session into the other project and deletes the original", async () => {
+  test("moves the session into the other project with its original id", async () => {
     const { id } = await chat();
     const res = await k.api(`/plugins/valet-agent/sessions/${id}/move`, {
       method: "POST",
       body: { projectId: projectB },
     });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ projectId: projectB, title: "Chat" });
-    expect(res.body.settings.agent.movedFrom).toEqual({ sessionId: id, projectId: projectA });
+    expect(res.body).toMatchObject({ id, projectId: projectB, title: "Chat" });
     expect((await messages(res.body.id)).map(textOf)).toEqual(["hi", "Hello, hi", "again", "Hello, again"]);
-    expect((await sessionOf(id)).status).toBe(404);
+    expect((await sessionOf(id)).body.projectId).toBe(projectB);
   });
 
   test("refuses while a turn is running, and into the same project", async () => {
@@ -155,11 +154,11 @@ describe("move", () => {
   test("/move takes a project name and replies in the moved session", async () => {
     const { id } = await chat();
     await send(id, "/move beta");
-    await waitFor(async () => (await sessionOf(id)).status === 404);
-    const moved = (await k.api(`/api/core/sessions?projectId=${projectB}`)).body.find(
-      (s: Json) => s.settings.agent?.movedFrom?.sessionId === id,
-    );
-    const entries = await messages(moved.id);
+    const entries = await waitFor(async () => {
+      const entries = await messages(id);
+      return entries.some((entry) => textOf(entry) === "Moved here from alpha.") && entries;
+    });
+    expect((await sessionOf(id)).body.projectId).toBe(projectB);
     expect(entries.map(textOf)).toEqual([
       "hi",
       "Hello, hi",

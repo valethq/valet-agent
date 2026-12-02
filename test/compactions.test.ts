@@ -3,6 +3,7 @@ import type { AgentEvent, AgentProvider, ModelInfo, ModelProvider, PartData } fr
 import { runAgent } from "../src/agent-run";
 import type { AgentEntry } from "../src/agents";
 import { autoCompact, compactHarness, compactWithValet, CompactionRecorder } from "../src/compactions";
+import { Interactions } from "../src/interactions";
 import type { Env } from "../src/env";
 import type { RunCtx } from "../src/run-types";
 
@@ -39,6 +40,7 @@ const entry = {
 } as unknown as AgentEntry;
 
 const env = {
+  interactions: new Interactions(),
   ctx: { scopes: { get: () => context } },
   agents: { acquire: async () => entry },
   tools: { async enter() {}, leave() {} },
@@ -165,14 +167,17 @@ describe("compactHarness", () => {
       "/tmp",
       "keep the todo list",
     );
-    expect(reply).toBeUndefined();
+    expect(reply).toEqual({});
     expect(chat[0]).toMatchObject({ status: "completed", by: "Fake agent" });
   });
 
   test("a harness without compact gets a plain refusal, no marker", async () => {
     chat.length = 0;
     const reply = await compactHarness(harness({}), provider, REF, INFO, "s", "/tmp", undefined);
-    expect(reply).toBe("Fake agent can't be asked to compact. It compacts on its own when it needs to.");
+    expect(reply).toEqual({
+      text: "Fake agent can't be asked to compact. It compacts on its own when it needs to.",
+      unsupported: true,
+    });
     expect(chat).toEqual([]);
   });
 
@@ -184,7 +189,7 @@ describe("compactHarness", () => {
       },
     };
     const reply = await compactHarness(harness(session), provider, REF, INFO, "s", "/tmp", undefined);
-    expect(reply).toBe("Compaction failed: no such command");
+    expect(reply).toEqual({ text: "Compaction failed: no such command" });
     expect(chat[0]).toMatchObject({ status: "failed", error: "no such command" });
   });
 });

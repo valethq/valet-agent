@@ -48,6 +48,19 @@ export class PartStream {
     });
   }
 
+  /** Persist a complete structured part in stream order and report write failures. */
+  persist(data: PartData): Promise<void> {
+    const write = this.#queue.then(async () => {
+      const id = await this.#messageId();
+      if (id === undefined) throw new Error("assistant message creation was refused");
+      this.#closeText("complete");
+      this.#store.messages.openPart(id, data).close("complete");
+      this.output = true;
+    });
+    this.#queue = write.catch(() => undefined);
+    return write;
+  }
+
   notice(level: "info" | "warn" | "error", text: string): void {
     this.#enqueue((id) => {
       this.#closeText("complete");

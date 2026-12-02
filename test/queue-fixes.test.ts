@@ -13,8 +13,8 @@ import { subagentTool } from "../src/subagent";
 import { openAcl } from "./acl";
 import { type Json, type Kernel, startKernel, waitFor } from "./kernel";
 
-describe("historyNote", () => {
-  const note = (
+describe("historyNote", async () => {
+  const note = async (
     entries: { message: { seq: number; role: string }; parts: { data: Record<string, unknown> }[] }[],
   ) => {
     const store = {
@@ -24,12 +24,12 @@ describe("historyNote", () => {
       },
       partTypes: { get: () => undefined },
     } as unknown as Store;
-    const content = historyNote(store, "ses", 1_000_000);
+    const content = await historyNote(store, "ses", 1_000_000);
     return content?.type === "text" ? content.text : undefined;
   };
 
-  test("keeps a tool-only assistant turn, in part order, and clips long output", () => {
-    const text = note([
+  test("keeps a tool-only assistant turn, in part order, and clips long output", async () => {
+    const text = await note([
       { message: { seq: 1, role: "user" }, parts: [{ data: { type: "text", text: "hi" } }] },
       {
         message: { seq: 2, role: "assistant" },
@@ -59,14 +59,20 @@ describe("historyNote", () => {
     expect(body).toContain("Assistant: [tool echo {}: only]");
   });
 
-  test("still drops turns already covered by a summary", () => {
-    const text = note([
+  test("still drops turns already covered by a summary", async () => {
+    const text = await note([
       {
         message: { seq: 1, role: "assistant" },
         parts: [
           { data: { type: "text", text: "OLDTEXT" } },
           {
-            data: { type: "compaction", status: "completed", summary: "SUM", coversThroughSeq: 1 },
+            data: {
+              type: "compaction",
+              by: "valet",
+              status: "completed",
+              summary: "SUM",
+              coversThroughSeq: 1,
+            },
           },
         ],
       },
@@ -81,8 +87,8 @@ describe("historyNote", () => {
     expect(text).not.toContain("[earlier turns cut]");
   });
 
-  test("still cuts the transcript at MAX_CHARS, including tool lines", () => {
-    const cut = note([
+  test("still cuts the transcript at MAX_CHARS, including tool lines", async () => {
+    const cut = await note([
       { message: { seq: 1, role: "user" }, parts: [{ data: { type: "text", text: "EARLYMARKER" } }] },
       {
         message: { seq: 2, role: "assistant" },
@@ -94,7 +100,7 @@ describe("historyNote", () => {
     expect(cut).not.toContain("KEEPTOOL");
     expect(cut).not.toContain("EARLYMARKER");
 
-    const kept = note([
+    const kept = await note([
       { message: { seq: 1, role: "user" }, parts: [{ data: { type: "text", text: "H".repeat(80_000) } }] },
       {
         message: { seq: 2, role: "assistant" },
@@ -106,8 +112,31 @@ describe("historyNote", () => {
     expect(kept).not.toContain("H".repeat(80_000));
   });
 
-  test("nothing before the cursor yields undefined", () => {
-    expect(note([])).toBeUndefined();
+  test("catch-up includes an answered queued input and skips an input that never ran", async () => {
+    const rows = [
+      { id: "answered", role: "user", seq: 2, text: "queued input that ran" },
+      { id: "dropped", role: "user", seq: 4, text: "dropped input" },
+      { id: "current", role: "user", seq: 5, text: "current input" },
+      { id: "reply", runId: "other-run", role: "assistant", seq: 6, text: "other harness reply" },
+    ];
+    const store = {
+      messages: {
+        list: () =>
+          rows.map(({ text, ...message }) => ({ message, parts: [{ data: { type: "text", text } }] })),
+      },
+      runs: { get: () => ({ triggerMessageId: "answered" }) },
+      partTypes: { get: () => undefined },
+    } as unknown as Store;
+    const history = await historyNote(store, "ses", 5, 3);
+    const transcript = history?.type === "text" ? history.text : "";
+    expect(transcript).toContain("queued input that ran");
+    expect(transcript).toContain("other harness reply");
+    expect(transcript).not.toContain("dropped input");
+    expect(transcript).not.toContain("current input");
+  });
+
+  test("nothing before the cursor yields undefined", async () => {
+    expect(await note([])).toBeUndefined();
   });
 });
 
