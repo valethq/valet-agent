@@ -81,7 +81,6 @@ const COMMANDS: Record<string, Command> = {
       project.id,
       activeRunId !== undefined || queued > 0,
     );
-    // the original session is gone, so the reply goes to the moved one
     await postReply(env, moved.id, `Moved here from ${from}.`);
     return undefined;
   },
