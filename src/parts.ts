@@ -48,17 +48,17 @@ export class PartStream {
     });
   }
 
-  /** Opens one already-complete structured part. */
-  part(data: PartData): void {
-    this.output = true;
-    this.#enqueue((id) => {
+  /** Persist a complete structured part in stream order and report write failures. */
+  persist(data: PartData): Promise<void> {
+    const write = this.#queue.then(async () => {
+      const id = await this.#messageId();
+      if (id === undefined) throw new Error("assistant message creation was refused");
       this.#closeText("complete");
       this.#store.messages.openPart(id, data).close("complete");
+      this.output = true;
     });
-  }
-
-  async flush(): Promise<void> {
-    await this.#queue;
+    this.#queue = write.catch(() => undefined);
+    return write;
   }
 
   notice(level: "info" | "warn" | "error", text: string): void {

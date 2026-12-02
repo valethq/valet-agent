@@ -152,10 +152,15 @@ describe("agent@1 provider", () => {
       sessionId: "ses_1",
       runId: "run_finished",
       caller: owner(),
-      parts: { part: (data: PartData) => parts.push(data), flush: async () => undefined },
+      signal: new AbortController().signal,
+      parts: {
+        persist: async (data: PartData) => {
+          parts.push(data);
+        },
+      },
     } as unknown as RunCtx;
     const received: string[] = [];
-    rigged.interactions.createAsync(
+    await rigged.interactions.createAsync(
       rc,
       { kind: "question", title: "What drink?", options: [{ id: "tea", label: "Tea" }] },
       async (text) => {

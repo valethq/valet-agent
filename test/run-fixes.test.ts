@@ -10,6 +10,7 @@ import type {
 } from "@valethq/sdk";
 import { runAgent } from "../src/agent-run";
 import { compactHarness, compactWithValet, CompactionRecorder } from "../src/compactions";
+import { Interactions } from "../src/interactions";
 import type { Env } from "../src/env";
 import { runModel } from "../src/model-run";
 import type { RunCtx } from "../src/run-types";
@@ -36,6 +37,7 @@ async function summarize(list: InferenceChunk[], signal = new AbortController().
     },
   } as unknown as ModelProvider;
   const env = {
+    interactions: new Interactions(),
     ctx: {
       scopes: {
         get: () => ({
@@ -103,6 +105,7 @@ describe("summary finish", () => {
       },
     } as unknown as ModelProvider;
     const env = {
+      interactions: new Interactions(),
       ctx: {
         scopes: {
           get: () => ({
@@ -130,6 +133,7 @@ describe("summary finish", () => {
       },
     } as unknown as ModelProvider;
     const env = {
+      interactions: new Interactions(),
       ctx: {
         scopes: {
           get: () => ({
@@ -171,6 +175,7 @@ function modelHarness(opts: {
   const ended: string[] = [];
   const signal = opts.signal ?? new AbortController().signal;
   const env = {
+    interactions: new Interactions(),
     ctx: {
       scopes: {
         get: () => ({
@@ -387,6 +392,7 @@ function setupAgent(prompt: () => AsyncIterable<AgentEvent>, signal = new AbortC
   const chat: PartData[] = [];
   const ends: { status: string; error?: string }[] = [];
   const env = {
+    interactions: new Interactions(),
     ctx: {
       scopes: {
         get: () => ({
@@ -541,6 +547,7 @@ describe("compaction recorder", () => {
   test("a harness compact that throws closes the marker", async () => {
     const chat: PartData[] = [];
     const env = {
+      interactions: new Interactions(),
       ctx: {
         signal: new AbortController().signal,
         scopes: {
@@ -581,6 +588,7 @@ describe("compaction recorder", () => {
     const chat: PartData[] = [];
     const ends: string[] = [];
     const env = {
+      interactions: new Interactions(),
       ctx: {
         signal: new AbortController().signal,
         scopes: {

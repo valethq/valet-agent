@@ -3,6 +3,7 @@ import type { AgentEvent, AgentProvider, ModelInfo, ModelProvider, PartData } fr
 import { runAgent } from "../src/agent-run";
 import type { AgentEntry } from "../src/agents";
 import { autoCompact, compactHarness, compactWithValet, CompactionRecorder } from "../src/compactions";
+import { Interactions } from "../src/interactions";
 import type { Env } from "../src/env";
 import type { RunCtx } from "../src/run-types";
 
@@ -39,6 +40,7 @@ const entry = {
 } as unknown as AgentEntry;
 
 const env = {
+  interactions: new Interactions(),
   ctx: { scopes: { get: () => context } },
   agents: { acquire: async () => entry },
   tools: { async enter() {}, leave() {} },

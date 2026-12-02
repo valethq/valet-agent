@@ -77,10 +77,12 @@ export default definePlugin<AgentConfig>({
       if (!e.cancelled) queue.abort(e.payload.runId);
     });
 
-    ctx.events.after("session.delete", (e) => {
+    ctx.events.after("session.delete", async (e) => {
       if (e.cancelled) return;
       queue.dropSession(e.payload.session.id);
-      env.interactions.expire(e.payload.session.id);
+      await env.interactions.expire(e.payload.session.id).catch((error: unknown) => {
+        ctx.log.warn("could not persist interaction expiry after session deletion", { error: String(error) });
+      });
       env.tools.forget(e.payload.session.id);
       void env.agents.drop(e.payload.session.id);
     });

@@ -72,6 +72,7 @@ async function promptAgent(
   };
   const recorder = new CompactionRecorder(ctx, rc.sessionId, provider.label);
   let finishCancelled = false;
+  let completed = false;
   const checkpoint = (seq: number) => env.agents.checkpoint(rc.sessionId, entry, seq);
   try {
     for await (const ev of entry.session.prompt(input, rc.signal)) {
@@ -109,7 +110,7 @@ async function promptAgent(
             rc.parts.update(callId, { status: "denied" });
             break;
           }
-          env.interactions.create(
+          await env.interactions.create(
             rc,
             {
               kind: "permission",
@@ -119,6 +120,7 @@ async function promptAgent(
               detail: { title },
             },
             (response) => ev.respond(legacyPermissionResponse(response)),
+            { cancel: () => ev.respond(false) },
           );
           break;
         }
@@ -132,15 +134,16 @@ async function promptAgent(
               input: ev.request.detail ?? { title: ev.request.title },
             });
             if (gate.cancelled) {
+              ev.cancel?.();
               rc.parts.update(callId, { status: "denied" });
               break;
             }
           }
-          env.interactions.create(rc, ev.request, ev.respond);
+          await env.interactions.create(rc, ev.request, ev.respond, ev);
           break;
         }
         case "async-question":
-          env.interactions.createAsync(rc, ev.request, ev.steer);
+          await env.interactions.createAsync(rc, ev.request, ev.steer);
           break;
         case "usage":
           rc.usage(ev);
@@ -162,6 +165,7 @@ async function promptAgent(
             return { status: "cancelled", ...(rc.parts.output ? { checkpoint } : {}) };
           }
           if (ev.reason === "error") return { status: "error", error: ev.error ?? "agent error" };
+          completed = true;
           return { status: "stop", checkpoint };
       }
     }
@@ -172,6 +176,9 @@ async function promptAgent(
     }
     return { status: "error", error: "agent stream ended without a finish event" };
   } finally {
+    await env.interactions.expire(rc.sessionId, rc.runId, completed).catch((error: unknown) => {
+      ctx.log.warn("could not persist interaction expiry", { runId: rc.runId, error: String(error) });
+    });
     await recorder.end(
       rc.signal.aborted || finishCancelled ? "cancelled" : "failed",
       "the turn ended before the compaction finished",

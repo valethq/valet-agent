@@ -95,9 +95,13 @@ export function provideAgent(env: Env, queue: RunQueue): void {
       operational(async () => {
         const subject = subjectOf(opts);
         requireAllow(env, callerOf(caller, subject), "core:run.cancel", sessionResource(ctx, sessionId));
-        const cancelled = await queue.cancelSession(sessionId, ctx.plugin.id);
+        if (!ctx.store.sessions.get(sessionId)) throw new AgentOperationError("not_found", "unknown session");
+        const cancelling = queue.cancelSession(sessionId, subject.actor.principalId);
         env.compactions.get(sessionId)?.abort();
-        const expiredInteractionIds = env.interactions.expire(sessionId);
+        const [cancelled, expiredInteractionIds] = await Promise.all([
+          cancelling,
+          env.interactions.expire(sessionId),
+        ]);
         return {
           ...(cancelled.cancelledRunId ? { cancelledRunId: cancelled.cancelledRunId } : {}),
           droppedInputIds: cancelled.droppedInputIds,
