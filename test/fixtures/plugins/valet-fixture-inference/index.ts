@@ -87,6 +87,13 @@ export default definePlugin({
             async *prompt(input, signal): AsyncIterable<AgentEvent> {
               const text = textOf(input.content);
               log.push({ op: "prompt", text, preamble: input.preamble ?? null });
+              if (text.startsWith("slowhold")) {
+                yield { type: "text-delta", text: "working" };
+                await untilAborted(signal);
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                yield { type: "finish", reason: "cancelled" };
+                return;
+              }
               if (text.startsWith("slow")) {
                 yield { type: "text-delta", text: "working" };
                 await untilAborted(signal);

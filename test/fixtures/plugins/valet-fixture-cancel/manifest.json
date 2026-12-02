@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "valet-fixture-cancel",
+  "name": "Fixture cancel delay",
+  "version": "0.1.0",
+  "valet": "^0.1.0",
+  "main": "./index.ts",
+  "optionalRequires": ["agent@1"]
+}

@@ -11,7 +11,7 @@ import type { RunQueue } from "../src/queue";
 import { execute, type Job } from "../src/runner";
 import { subagentTool } from "../src/subagent";
 import { openAcl } from "./acl";
-import { type Json, type Kernel, startKernel, waitFor } from "./kernel";
+import { type Json, type Kernel, sleep, startKernel, waitFor } from "./kernel";
 
 describe("historyNote", async () => {
   const note = async (
@@ -490,6 +490,43 @@ describe("queue fixes on a kernel", () => {
     const replies = (await assistants(childId)).map((e) => textOf(e));
     expect(replies).toEqual(["Hello, hello", "working", "Hello, user later"]);
     expect((await messages(childId)).some((e) => textOf(e) === "should-not-run")).toBe(true);
+  });
+
+  test("a follow-up waits for cancellation cleanup without freezing the kernel", async () => {
+    const id = await newSession();
+    await send(id, "slowhold");
+    const runId = await waitFor(async () => (await state(id)).activeRunId);
+    await send(id, "drop me");
+    await waitFor(async () => (await state(id)).queued === 1);
+    expect(
+      (await k.api("/plugins/valet-fixture-cancel/arm", { method: "POST", body: { runId } })).status,
+    ).toBe(200);
+
+    const cancel = k.api("/plugins/valet-fixture-cancel/cancel", {
+      method: "POST",
+      body: { sessionId: id },
+    });
+    await waitFor(async () => {
+      const body = (await k.api("/plugins/valet-fixture-cancel/state")).body;
+      return body.entered.includes(runId);
+    });
+
+    const posted = await Promise.race([send(id, "next"), sleep(1000).then(() => undefined)]);
+    expect(posted?.status).toBe(201);
+    await sleep(120);
+    const snapshot = await Promise.race([state(id), sleep(1000).then(() => undefined)]);
+    expect(snapshot?.queued).toBe(1);
+
+    expect(
+      (await k.api("/plugins/valet-fixture-cancel/open", { method: "POST", body: { runId } })).status,
+    ).toBe(200);
+    const cancelled = await cancel;
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.droppedInputIds).toHaveLength(1);
+    const replies = await done(id, 2);
+    expect(replies[0]?.message.status).toBe("interrupted");
+    expect(replies[1]?.message.status).toBe("complete");
+    expect(textOf(replies[1])).toBe("Hello, next");
   });
 
   test("a tool-only assistant turn is replayed into the next harness prompt", async () => {

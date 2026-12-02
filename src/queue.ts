@@ -171,12 +171,14 @@ export class RunQueue {
     if (!queue) return { droppedInputIds: [] };
     const dropped = queue.pending.map((job) => job.message.id);
     queue.pending = [];
-    const dropping = Promise.all([
+    const writes = Promise.all([
       queue.dropping,
       ...dropped.map((id) => this.#env.ctx.store.messages.complete(id, "interrupted")),
     ]).then(() => undefined);
+    const barrier = Promise.withResolvers<void>();
+    const dropping = barrier.promise;
     queue.dropping = dropping;
-    void dropping.catch(() => undefined);
+    void writes.catch(() => undefined);
     try {
       const active = queue.active;
       let cancelledRunId: string | undefined;
@@ -193,10 +195,11 @@ export class RunQueue {
           }
         }
       }
-      await dropping;
+      await writes;
       return { ...(cancelledRunId ? { cancelledRunId } : {}), droppedInputIds: dropped };
     } finally {
       if (queue.dropping === dropping) queue.dropping = undefined;
+      barrier.resolve();
       for (const inputId of dropped) for (const fn of this.#listeners) fn({ sessionId, messageId: inputId });
     }
   }
