@@ -194,6 +194,20 @@ describe("move", () => {
     expect((await sessionOf(child)).body.projectId).toBe(projectB);
   });
 
+  test("moves descendants even when a subagent started in another project", async () => {
+    const parent = await create(projectA, { title: "Across" });
+    const child = await create(projectB, { title: "Elsewhere", parentSessionId: parent });
+    const nested = await create(projectA, { title: "Nested", parentSessionId: child });
+
+    const res = await move(parent, projectB);
+    expect(res.status).toBe(200);
+    expect((await sessionOf(parent)).body.projectId).toBe(projectB);
+    expect((await sessionOf(child)).body.projectId).toBe(projectB);
+    expect((await sessionOf(nested)).body.projectId).toBe(projectB);
+    expect((await sessionOf(child)).body.parentSessionId).toBe(parent);
+    expect((await sessionOf(nested)).body.parentSessionId).toBe(child);
+  });
+
   test("refuses the move while a child is running and leaves the originals", async () => {
     const parent = await create(projectA, { title: "Busy parent" });
     const child = await create(projectA, { title: "Busy child", parentSessionId: parent });

@@ -24,10 +24,18 @@ const sessionFixture = (init: { id: string; projectId: string; parentSessionId?:
   ...init,
 });
 
-function rig(opts: { children?: { id: string; parentSessionId: string }[]; scopes?: object } = {}) {
+function rig(
+  opts: { children?: { id: string; parentSessionId: string; projectId?: string }[]; scopes?: object } = {},
+) {
   const sessions = new Map<string, ReturnType<typeof sessionFixture>>([
     ["ses_1", sessionFixture({ id: "ses_1", projectId: "prj_1" })],
-    ...(opts.children ?? []).map((c) => [c.id, sessionFixture({ ...c, projectId: "prj_1" })] as const),
+    ...(opts.children ?? []).map(
+      (c) =>
+        [
+          c.id,
+          sessionFixture({ id: c.id, parentSessionId: c.parentSessionId, projectId: c.projectId ?? "prj_1" }),
+        ] as const,
+    ),
   ]);
   const projects = new Map([["prj_2", { id: "prj_2", name: "beta" }]]);
   let seq = 0;
@@ -147,7 +155,7 @@ describe("route permissions", () => {
 
   test("a move is refused when a child session is out of the caller's grant", async () => {
     const { call } = rig({
-      children: [{ id: "ses_kid", parentSessionId: "ses_1" }],
+      children: [{ id: "ses_kid", parentSessionId: "ses_1", projectId: "prj_9" }],
       scopes: scoped(["session:ses_1", "project:prj_2"]),
     });
     const res = await call("POST /sessions/:id/move", callerOf("owner"), { projectId: "prj_2" });
@@ -156,7 +164,7 @@ describe("route permissions", () => {
 
   test("a move proceeds when every session in the tree is writable", async () => {
     const { call, sessions } = rig({
-      children: [{ id: "ses_kid", parentSessionId: "ses_1" }],
+      children: [{ id: "ses_kid", parentSessionId: "ses_1", projectId: "prj_9" }],
       scopes: scoped(["session:ses_1", "session:ses_kid", "project:prj_2"]),
     });
     const res = await call("POST /sessions/:id/move", callerOf("owner"), { projectId: "prj_2" });

@@ -10,7 +10,7 @@ import {
 
 function childrenOf(store: Store, session: Session): Session[] {
   return store.sessions
-    .list({ projectId: session.projectId })
+    .list({})
     .filter((s) => s.parentSessionId === session.id)
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
