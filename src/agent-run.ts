@@ -35,19 +35,18 @@ async function promptAgent(
   const entry = await env.agents.acquire(provider, rc.sessionId, rc.cwd, cand.model, runOptions(cand, info));
   const context = ctx.scopes.get("context");
   const replaced = entry.historyResumeId !== entry.session.resumeId;
-  const preamble =
-    entry.needsPreamble || replaced
-      ? await context.preamble({
-          sessionId: rc.sessionId,
-          role: rc.role,
-          model: { id: info.id, contextWindow: info.contextWindow || undefined },
-        })
-      : undefined;
+  const getPreamble = () =>
+    context.preamble({
+      sessionId: rc.sessionId,
+      role: rc.role,
+      model: { id: info.id, contextWindow: info.contextWindow || undefined },
+    });
+  const preamble = entry.needsPreamble || replaced ? await getPreamble() : undefined;
   const compactions = harnessCompactions(rc.store, rc.sessionId);
   const note = compactions.length > entry.notedCompactions;
   const through = replaced ? undefined : entry.historyThrough;
   let handoffPending = false;
-  const buildContent = async (position: number | undefined) => {
+  const buildContent = async (position: number | undefined, includeCompactions = note) => {
     const history = await historyNote(
       rc.store,
       rc.sessionId,
@@ -61,14 +60,28 @@ async function promptAgent(
       env.agents.checkpoint(rc.sessionId, entry, undefined);
       handoffPending = true;
     }
-    return [...(history ? [history] : []), ...(note ? [compactionNote(compactions)] : []), ...rc.content];
+    return [
+      ...(history ? [history] : []),
+      ...(includeCompactions ? [compactionNote(compactions)] : []),
+      ...rc.content,
+    ];
   };
   const content = await buildContent(through);
   if (note) entry.notedCompactions = compactions.length;
   const input = {
     content,
     ...(preamble ? { preamble } : {}),
-    ...(through === undefined ? {} : { reseed: () => buildContent(undefined) }),
+    ...(through === undefined
+      ? {}
+      : {
+          reseed: async () => {
+            const seed = await getPreamble();
+            return [
+              ...(seed ? [{ type: "text" as const, text: seed }] : []),
+              ...(await buildContent(undefined, compactions.length > 0)),
+            ];
+          },
+        }),
   };
   const recorder = new CompactionRecorder(ctx, rc.sessionId, provider.label);
   let finishCancelled = false;
