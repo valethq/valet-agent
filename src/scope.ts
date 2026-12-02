@@ -45,7 +45,8 @@ const operational = async <T>(fn: () => Promise<T>): Promise<T> => {
     if (/^unknown (session|message|project)/.test(message) || /has no messages/.test(message))
       throw new AgentOperationError("not_found", message);
     if (/turn is running/.test(message)) throw new AgentOperationError("busy", message);
-    if (/session tree spans projects/.test(message)) throw new AgentOperationError("conflict", message);
+    if (/session tree (?:spans projects|changed during move)/.test(message))
+      throw new AgentOperationError("conflict", message);
     if (/already in that project/.test(message)) throw new AgentOperationError("bad_request", message);
     throw error;
   }
