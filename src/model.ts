@@ -24,7 +24,7 @@ export interface AgentConfig {
   presentRoots?: string[];
 }
 
-export const DEFAULT_MODEL: ModelRef = { provider: "devin-cli", model: "claude-opus-5-5", effort: "medium" };
+export const NO_MODEL = "No model selected. Choose a model or use /model <provider>:<model>.";
 
 export const isModelRef = (v: unknown): v is ModelRef & { fallbacks?: unknown } =>
   typeof v === "object" &&
@@ -46,9 +46,9 @@ export function resolveModel(
   session: Session,
   project: Project | undefined,
   config: AgentConfig,
-): ResolvedModel {
+): ResolvedModel | undefined {
   const chosen = [session.settings.model, project?.settings.model, config.defaultModel].find(isModelRef);
-  if (!chosen) return { ...DEFAULT_MODEL, fallbacks: [] };
+  if (!chosen) return undefined;
   const fallbacks = Array.isArray(chosen.fallbacks) ? chosen.fallbacks.filter(isModelRef) : [];
   return { ...refOf(chosen), fallbacks: fallbacks.map(refOf) };
 }
@@ -56,17 +56,18 @@ export function resolveModel(
 /** "provider:model" or a bare model on `current`'s provider; undefined when the text names nothing. */
 export function parseRef(
   text: string,
-  current: ModelRef,
+  current: ModelRef | undefined,
   hasProvider: (key: string) => boolean,
 ): ModelRef | undefined {
   const words = text.trim().split(/\s+/).filter(Boolean);
   const [first, ...rest] = words;
   if (first === undefined) return undefined;
   const sep = first.indexOf(":");
-  const ref: ModelRef =
+  const ref: ModelRef | undefined =
     sep > 0 && hasProvider(first.slice(0, sep))
       ? { provider: first.slice(0, sep), model: first.slice(sep + 1) }
-      : { provider: current.provider, model: first };
+      : current && { provider: current.provider, model: first };
+  if (!ref?.model) return undefined;
   for (const word of rest) {
     if (word === "fast") ref.fast = true;
     else if (word === "standard" || word === "slow") ref.fast = false;

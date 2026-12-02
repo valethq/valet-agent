@@ -98,11 +98,10 @@ export function registerHttp(env: Env, queue: RunQueue): void {
       if (!session)
         return Response.json({ error: { code: "not_found", message: "unknown session" } }, { status: 404 });
       const usage = env.lastUsage.get(id);
+      const model = resolveModel(session, ctx.store.projects.get(session.projectId), ctx.config);
       return Response.json({
         ...queue.snapshot(id),
-        model: env.catalog.normalize(
-          resolveModel(session, ctx.store.projects.get(session.projectId), ctx.config),
-        ),
+        ...(model ? { model: env.catalog.normalize(model) } : {}),
         ...(usage ? { usage } : {}),
       });
     },

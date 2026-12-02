@@ -147,7 +147,10 @@ describe("execute settles a run when setup or completion throws", () => {
     let assistant: { id: string; runId: string | null; role: string; status: string } | undefined;
     const store = {
       sessions: {
-        get: (id: string) => (id === "ses" ? { id, projectId: "prj", settings: {} } : undefined),
+        get: (id: string) =>
+          id === "ses"
+            ? { id, projectId: "prj", settings: { model: { provider: "p", model: "m" } } }
+            : undefined,
       },
       projects: { get: () => undefined },
       principals: { get: () => undefined },

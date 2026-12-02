@@ -12,7 +12,7 @@ import {
 import { compactSession } from "./compact";
 import type { Env } from "./env";
 import { forkSession } from "./fork";
-import { resolveModel } from "./model";
+import { refOf, resolveModel } from "./model";
 import { moveDenied, moveSession } from "./move";
 import type { RunQueue } from "./queue";
 
@@ -74,9 +74,7 @@ export function provideAgent(env: Env, queue: RunQueue): void {
       const session = ctx.store.sessions.get(sessionId);
       if (!session) return undefined;
       const usage = env.lastUsage.get(sessionId);
-      const { fallbacks: _f, ...model } = env.catalog.normalize(
-        resolveModel(session, ctx.store.projects.get(session.projectId), ctx.config),
-      );
+      const model = resolveModel(session, ctx.store.projects.get(session.projectId), ctx.config);
       const snapshot = queue.snapshot(sessionId);
       return {
         ...(snapshot.activeRunId ? { activeRunId: snapshot.activeRunId } : {}),
@@ -86,7 +84,7 @@ export function provideAgent(env: Env, queue: RunQueue): void {
           delivery: input.delivery ?? ctx.config.queueMode ?? "queue",
         })),
         pendingInteractions: env.interactions.pending(sessionId),
-        model,
+        ...(model ? { model: refOf(env.catalog.normalize(model)) } : {}),
         ...(usage ? { usage } : {}),
       };
     },

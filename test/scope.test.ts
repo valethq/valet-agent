@@ -12,6 +12,7 @@ import {
 } from "@valethq/sdk";
 import type { Env } from "../src/env";
 import { Interactions } from "../src/interactions";
+import type { AgentConfig } from "../src/model";
 import { RunQueue } from "../src/queue";
 import type { RunCtx } from "../src/run-types";
 import { provideAgent } from "../src/scope";
@@ -42,7 +43,7 @@ interface Rig {
   snapshot: { activeRunId?: string; queued: number };
 }
 
-function rig(opts: { messages?: number } = {}): Rig {
+function rig(opts: { messages?: number; defaultModel?: AgentConfig["defaultModel"] } = {}): Rig {
   const rigged: Partial<Rig> & { factory?: (caller: Caller) => AgentRuntime } = {
     defined: [],
     actingAs: [],
@@ -96,7 +97,7 @@ function rig(opts: { messages?: number } = {}): Rig {
           ? { summary: name, default: "owner" as const }
           : aclParts.acl.permission(name),
     },
-    config: {},
+    config: { defaultModel: opts.defaultModel },
     store: {
       ...store,
       as: (actor: { principalId: string }) => {
@@ -199,7 +200,7 @@ describe("agent@1 provider", () => {
     expect(rigged.runtime(owner())).toBeDefined();
   });
 
-  test("state answers the queue and model, and undefined for an unknown session", async () => {
+  test("state answers the queue without a model when none is configured", async () => {
     const rigged = rig();
     rigged.snapshot = { activeRunId: "run_1", queued: 2 };
     const impl = rigged.runtime(owner());
@@ -208,9 +209,16 @@ describe("agent@1 provider", () => {
       compacting: false,
       pendingInputs: [],
       pendingInteractions: [],
-      model: { provider: "devin-cli", model: "claude-opus-5-5", effort: "medium" },
     });
     expect(await impl.state("ses_missing", { subject: subject() })).toBeUndefined();
+  });
+
+  test("state includes a configured model without its fallbacks", async () => {
+    const model = { provider: "fake", model: "m1", effort: "medium" };
+    const impl = rig({ defaultModel: { ...model, fallbacks: [{ provider: "fake", model: "m2" }] } }).runtime(
+      owner(),
+    );
+    expect((await impl.state("ses_1", { subject: subject() }))?.model).toEqual(model);
   });
 
   test("fork acts for the subject principal and denies one without write", async () => {
@@ -265,12 +273,20 @@ describe("agent@1 move", () => {
 
 describe("agent@1 compact", () => {
   test("an unsupported provider is its own code", async () => {
-    const error = await rig()
+    const error = await rig({ defaultModel: { provider: "fake", model: "m1" } })
       .runtime(owner())
       .compact("ses_1", { subject: subject() })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AgentOperationError);
     expect((error as AgentOperationError).code).toBe("unsupported");
+  });
+
+  test("compaction requires an explicit model", async () => {
+    const impl = rig().runtime(owner());
+    await expect(impl.compact("ses_1", { subject: subject() })).rejects.toMatchObject({
+      code: "bad_request",
+      message: expect.stringContaining("No model selected"),
+    });
   });
 
   test("an unknown session is not_found and a running turn is busy", async () => {

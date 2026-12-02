@@ -2,7 +2,7 @@ import type { Message, MessageDelivery, Part, Role, Run, RunSubject, Store } fro
 import { runAgent } from "./agent-run";
 import { toContent } from "./content";
 import type { Env } from "./env";
-import { type ModelRef, refOf, resolveModel } from "./model";
+import { type ModelRef, NO_MODEL, refOf, resolveModel } from "./model";
 import { runModel } from "./model-run";
 import { PartStream } from "./parts";
 import type { Outcome, RunCtx } from "./run-types";
@@ -154,18 +154,16 @@ export async function execute(env: Env, job: Job, active: Active): Promise<void>
   };
 
   const failures: { cand: ModelRef; error: string }[] = [];
-  let outcome: Outcome = { status: "error", error: "no model candidates" };
+  let outcome: Outcome = { status: "error", error: NO_MODEL };
   try {
     const resolved = resolveModel(session, project, ctx.config);
-    const setting = {
-      ...env.catalog.normalize(resolved),
-      fallbacks: resolved.fallbacks.map((f) => env.catalog.normalize(f)),
-    };
-    for (const cand of [setting, ...setting.fallbacks]) {
+    const candidates = resolved ? [resolved, ...resolved.fallbacks] : [];
+    for (const candidate of candidates) {
       if (signal.aborted) {
         outcome = { status: "cancelled" };
         break;
       }
+      const cand = env.catalog.normalize(candidate);
       outcome = await attempt(env, cand, rc, contextWindow, used);
       if (outcome.status !== "error" || parts.output) break;
       failures.push({ cand, error: outcome.error });

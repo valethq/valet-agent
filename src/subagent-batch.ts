@@ -72,7 +72,8 @@ export function startBatch(init: BatchInit, signal: AbortSignal): Batch {
   const modelOf = (task: Task): ModelRef | undefined => {
     if (task.model === undefined) return undefined;
     const ref = parseRef(task.model, current, (key) => ctx.scopes.maybe("inference", key) !== undefined);
-    return ref && catalog.normalize(ref);
+    if (!ref) throw new Error("Invalid subagent model. Use <provider>:<model>.");
+    return catalog.normalize(ref);
   };
 
   const open = async (task: Task): Promise<Session | string> => {

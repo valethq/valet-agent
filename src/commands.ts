@@ -3,7 +3,7 @@ import { compactSession } from "./compact";
 import type { Env } from "./env";
 import { forkSession } from "./fork";
 import { modelLabel } from "./labels";
-import { parseRef, resolveModel } from "./model";
+import { NO_MODEL, parseRef, resolveModel } from "./model";
 import { moveDenied, moveSession } from "./move";
 import type { RunQueue } from "./queue";
 
@@ -24,12 +24,10 @@ const COMMANDS: Record<string, Command> = {
     const { store } = env.ctx;
     const session = store.sessions.get(sessionId);
     if (!session) return "Unknown session.";
-    const current = env.catalog.normalize(
-      resolveModel(session, store.projects.get(session.projectId), env.ctx.config),
-    );
-    if (!arg) return `Current model: ${modelLabel(current)}.`;
+    const current = resolveModel(session, store.projects.get(session.projectId), env.ctx.config);
+    if (!arg) return current ? `Current model: ${modelLabel(env.catalog.normalize(current))}.` : NO_MODEL;
     const parsed = parseRef(arg, current, (key) => env.ctx.scopes.maybe("inference", key) !== undefined);
-    if (!parsed) return "Usage: /model [provider:]model [effort] [fast]";
+    if (!parsed) return current ? "Usage: /model [provider:]model [effort] [fast]" : NO_MODEL;
     const ref = env.catalog.normalize(parsed);
     const fallbacks = session.settings.model?.fallbacks;
     const res = await store.sessions.update(sessionId, {

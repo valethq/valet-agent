@@ -1,7 +1,7 @@
 import { AgentOperationError, type ModelInfo, type ModelRef } from "@valethq/sdk";
 import { compactHarness, compactWithValet } from "./compactions";
 import type { Env } from "./env";
-import { resolveModel } from "./model";
+import { NO_MODEL, resolveModel } from "./model";
 import type { RunQueue } from "./queue";
 
 export interface CompactRun {
@@ -29,12 +29,15 @@ export async function compactSession(
   const release = await queue.beginCompact(sessionId);
   const controller = new AbortController();
   env.compactions.set(sessionId, controller);
-  const signal = env.ctx.signal === undefined ? controller.signal : AbortSignal.any([env.ctx.signal, controller.signal]);
+  const signal =
+    env.ctx.signal === undefined ? controller.signal : AbortSignal.any([env.ctx.signal, controller.signal]);
   try {
     if (queue.snapshot(sessionId).activeRunId)
       throw new AgentOperationError("busy", "a turn is running; compact once it finishes");
     const project = store.projects.get(session.projectId);
-    const ref = env.catalog.normalize(resolveModel(session, project, env.ctx.config));
+    const model = resolveModel(session, project, env.ctx.config);
+    if (!model) throw new AgentOperationError("bad_request", NO_MODEL);
+    const ref = env.catalog.normalize(model);
     const info = await env.catalog.info(ref);
     const provider = env.ctx.scopes.maybe("inference", ref.provider);
     if (!provider) throw new AgentOperationError("unsupported", `no inference provider "${ref.provider}"`);

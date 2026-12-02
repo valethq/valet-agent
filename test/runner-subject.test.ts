@@ -6,7 +6,7 @@ function harness() {
   const created: unknown[] = [];
   const as: unknown[] = [];
   const callerFor: string[] = [];
-  const runs = new Map<string, { id: string; status: string }>();
+  const runs = new Map<string, { id: string; status: string; error?: string }>();
   const store: Record<string, unknown> = {
     sessions: { get: (id: string) => (id === "ses" ? { id, projectId: "prj", settings: {} } : undefined) },
     projects: { get: () => undefined },
@@ -60,7 +60,7 @@ function harness() {
     }) as unknown as Job;
   const run = (job: Job) =>
     execute(env as never, job, { controller: new AbortController(), messageId: "msg" });
-  return { created, as, callerFor, run, jobFor };
+  return { created, as, callerFor, run, jobFor, runs };
 }
 
 describe("execute and the run's subject", () => {
@@ -80,12 +80,24 @@ describe("execute and the run's subject", () => {
     expect(h.created).toHaveLength(1);
   });
 
+  test("a run with no configured model ends with a model-selection error", async () => {
+    const h = harness();
+    await h.run(h.jobFor({ principalId: "owner" }));
+    expect(h.runs.get("run1")).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("No model selected"),
+    });
+  });
+
   test("tier-based code sees the run's stored role, not the requested one", async () => {
     // core lowers run.role to the audience; context build and tool listing must follow it, not job.role.
     const seen: { build?: string; list?: string } = {};
     const store: Record<string, unknown> = {
       sessions: {
-        get: (id: string) => (id === "ses" ? { id, projectId: "prj", settings: {} } : undefined),
+        get: (id: string) =>
+          id === "ses"
+            ? { id, projectId: "prj", settings: { model: { provider: "p", model: "m" } } }
+            : undefined,
       },
       projects: { get: () => undefined },
       runs: {

@@ -118,5 +118,7 @@ test("parseRef reads provider, model, effort and speed words", () => {
   expect(parseRef("x:y", current, has)).toEqual({ provider: "cur", model: "x:y" });
   expect(parseRef("m3 standard", current, has)).toEqual({ provider: "cur", model: "m3", fast: false });
   expect(parseRef("  ", current, has)).toBeUndefined();
+  expect(parseRef("m2", undefined, has)).toBeUndefined();
+  expect(parseRef("p:m2", undefined, has)).toEqual({ provider: "p", model: "m2" });
   expect(modelLabel({ provider: "p", model: "m", effort: "high", fast: true })).toBe("p:m (high, fast)");
 });
