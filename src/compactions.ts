@@ -116,8 +116,39 @@ export function compactWithValet(
   return env.ctx.scopes.get("context").compact({
     sessionId,
     reason,
-    summarize: (transcript) =>
-      summarize(provider, ref.model, runOptions(ref, info), sessionId, transcript, signal),
+    async summarize(transcript) {
+      const options = runOptions(ref, info);
+      const window =
+        Number.isFinite(info.contextWindow) && info.contextWindow > 0
+          ? Math.min(120_000, Math.floor(info.contextWindow * 2))
+          : 120_000;
+      const chars = Math.max(256, window - SUMMARY_SYSTEM.length);
+      if (transcript.length <= chars)
+        return summarize(provider, ref.model, options, sessionId, transcript, signal);
+      let summary = "";
+      let from = 0;
+      while (from < transcript.length) {
+        const carry = summary ? `Earlier summary:\n${summary}\n\n` : "";
+        const limit = chars - carry.length;
+        if (limit < chars / 4) throw new Error("compaction summary is too long for the model's context");
+        let end = Math.min(transcript.length, from + limit);
+        if (end < transcript.length) {
+          const boundary = transcript.lastIndexOf("\n", end - 1) + 1;
+          if (boundary > from + limit / 2) end = boundary;
+          else if (/[\uD800-\uDBFF]/.test(transcript[end - 1] ?? "")) end--;
+        }
+        summary = await summarize(
+          provider,
+          ref.model,
+          options,
+          sessionId,
+          carry + transcript.slice(from, end),
+          signal,
+        );
+        from = end;
+      }
+      return summary;
+    },
   });
 }
 
@@ -184,6 +215,12 @@ export async function compactHarness(
         await recorder.end(ev.status, ev.error);
       }
       if (ev.type === "finish" && ev.reason === "error") error = ev.error ?? "compaction failed";
+      if (ev.type === "interaction") {
+        ev.cancel?.();
+        error = "the provider requested input during compaction";
+        break;
+      }
+      if (ev.type === "permission") ev.respond(false);
     }
   } finally {
     await recorder.end("failed", error ?? "the harness reported no compaction");

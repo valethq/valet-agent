@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Env } from "../src/env";
 import { RunQueue } from "../src/queue";
+import type { Job } from "../src/runner";
 
 const queue = () => new RunQueue({} as Env);
 
@@ -17,6 +18,39 @@ describe("beginCompact", () => {
     release();
     await waiting;
     expect(second).toBe(true);
+  });
+
+  test("compactions acquire the lock in order with multiple waiters", async () => {
+    const q = queue();
+    const first = await q.beginCompact("ses");
+    const second = q.beginCompact("ses");
+    let enteredThird = false;
+    const third = q.beginCompact("ses").then((release) => {
+      enteredThird = true;
+      return release;
+    });
+    first();
+    const releaseSecond = await second;
+    expect(enteredThird).toBe(false);
+    releaseSecond();
+    const releaseThird = await third;
+    expect(enteredThird).toBe(true);
+    releaseThird();
+  });
+
+  test("cancel can drop a job waiting on a compaction lock", async () => {
+    const q = new RunQueue({
+      ctx: { config: {}, store: { sessions: { get: () => undefined } } },
+    } as unknown as Env);
+    const release = await q.beginCompact("ses");
+    q.enqueue({ sessionId: "ses", message: { id: "input" } } as Job);
+    await Bun.sleep(0);
+    expect(q.snapshot("ses").pendingInputs).toEqual([{ inputId: "input" }]);
+    expect(await q.cancelSession("ses", "owner")).toEqual({ droppedInputIds: ["input"] });
+    release();
+    await Bun.sleep(0);
+    expect(q.snapshot("ses").pendingInputs).toEqual([]);
+    expect(q.activeMessageId("ses")).toBeUndefined();
   });
 
   test("a stale release leaves the newer lock held", async () => {

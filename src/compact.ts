@@ -29,7 +29,8 @@ export async function compactSession(
   const release = await queue.beginCompact(sessionId);
   const controller = new AbortController();
   env.compactions.set(sessionId, controller);
-  const signal = env.ctx.signal === undefined ? controller.signal : AbortSignal.any([env.ctx.signal, controller.signal]);
+  const signal =
+    env.ctx.signal === undefined ? controller.signal : AbortSignal.any([env.ctx.signal, controller.signal]);
   try {
     if (queue.snapshot(sessionId).activeRunId)
       throw new AgentOperationError("busy", "a turn is running; compact once it finishes");

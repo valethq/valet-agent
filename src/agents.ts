@@ -4,6 +4,7 @@ import type { ToolRouter } from "./surface";
 
 export interface AgentEntry {
   providerId: string;
+  cwd: string;
   model: string;
   options: ModelOptions;
   session: AgentSession;
@@ -35,7 +36,7 @@ export class AgentSessions {
   ): Promise<AgentEntry> {
     let reseed = false;
     const existing = this.#entries.get(sessionId);
-    if (existing?.providerId === provider.id) {
+    if (existing?.providerId === provider.id && existing.cwd === cwd) {
       if (existing.model === model && sameOptions(existing.options, options)) return existing;
       if (existing.session.setModel) {
         await existing.session.setModel(model, options);
@@ -47,10 +48,11 @@ export class AgentSessions {
     }
     await this.drop(sessionId);
     const state = this.#ctx.store.sessions.get(sessionId)?.providerState[provider.id] as
-      | { resumeId?: string; historyThrough?: number }
+      | { resumeId?: string; cwd?: string; historyThrough?: number }
       | undefined;
-    // spec-gap: a legacy resume id has no reliable history position, so rebuild that thread once.
-    const resumeId = reseed || state?.historyThrough === undefined ? undefined : state.resumeId;
+    // spec-gap: a resume id without a history checkpoint or workspace cannot be reused safely.
+    const resumeId =
+      reseed || state?.historyThrough === undefined || state.cwd !== cwd ? undefined : state.resumeId;
     const session = await provider.open({
       sessionId,
       cwd,
@@ -64,10 +66,12 @@ export class AgentSessions {
     const historyThrough = resumed ? state?.historyThrough : undefined;
     this.#ctx.store.sessions.setProviderState(sessionId, provider.id, {
       resumeId: session.resumeId,
+      cwd,
       historyThrough,
     });
     const entry = {
       providerId: provider.id,
+      cwd,
       model,
       options,
       session,
@@ -86,6 +90,7 @@ export class AgentSessions {
     entry.historyThrough = through;
     this.#ctx.store.sessions.setProviderState(sessionId, entry.providerId, {
       resumeId,
+      cwd: entry.cwd,
       historyThrough: through,
     });
   }

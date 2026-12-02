@@ -69,17 +69,14 @@ export class RunQueue {
 
   /** Holds the session's queue until the returned function is called; used while a compaction runs. */
   async beginCompact(sessionId: string): Promise<() => void> {
-    const previous = this.#compacting.get(sessionId);
-    if (previous) await previous;
-    let release!: () => void;
-    const promise = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.#compacting.set(sessionId, promise);
+    const previous = this.#compacting.get(sessionId) ?? Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const tail = previous.then(() => promise);
+    this.#compacting.set(sessionId, tail);
+    await previous;
     return () => {
-      if (this.#compacting.get(sessionId) !== promise) return;
-      this.#compacting.delete(sessionId);
-      release();
+      if (this.#compacting.get(sessionId) === tail) this.#compacting.delete(sessionId);
+      resolve();
     };
   }
 
@@ -167,11 +164,16 @@ export class RunQueue {
     const dropped = queue.pending.map((job) => job.message.id);
     queue.pending = [];
     for (const inputId of dropped) for (const fn of this.#listeners) fn({ sessionId, messageId: inputId });
-    const runId = queue.active?.runId;
-    if (runId === undefined) return { droppedInputIds: dropped };
+    const active = queue.active;
+    if (!active) return { droppedInputIds: dropped };
+    const { runId } = active;
+    if (runId === undefined) {
+      active.controller.abort();
+      return { droppedInputIds: dropped };
+    }
     try {
       await this.#env.ctx.store.runs.cancel(runId, by);
-      queue.active?.controller.abort();
+      active.controller.abort();
       return { cancelledRunId: runId, droppedInputIds: dropped };
     } catch (error) {
       this.#env.ctx.log.warn("run cancel refused", { runId, error: String(error) });
@@ -184,9 +186,14 @@ export class RunQueue {
     queue.draining = true;
     await this.#setStatus(sessionId, "running");
     try {
-      for (let job = queue.pending.shift(); job; job = queue.pending.shift()) {
+      while (queue.pending.length > 0) {
         const compacting = this.#compacting.get(sessionId);
-        if (compacting) await compacting;
+        if (compacting) {
+          await compacting;
+          continue;
+        }
+        const job = queue.pending.shift();
+        if (!job) break;
         queue.active = { controller: new AbortController(), messageId: job.message.id };
         try {
           await execute(this.#env, job, queue.active);
