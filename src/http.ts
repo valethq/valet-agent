@@ -73,14 +73,8 @@ export function registerHttp(env: Env, queue: RunQueue): void {
       if (!source) return failed(new Error("unknown session"));
       const denied = moveDenied(ctx, caller, ctx.store, source, projectId);
       if (denied) return Response.json({ error: { code: "denied", reason: denied.reason } }, { status: 403 });
-      const { activeRunId, queued } = queue.snapshot(id);
       try {
-        const session = await moveSession(
-          storeOf(principal?.id),
-          id,
-          projectId,
-          activeRunId !== undefined || queued > 0,
-        );
+        const session = await moveSession(storeOf(principal?.id), id, projectId, (s) => queue.hasWork(s.id));
         return Response.json(session);
       } catch (error) {
         return failed(error);

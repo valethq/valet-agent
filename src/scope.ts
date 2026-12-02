@@ -6,14 +6,13 @@ import {
   can,
   type ResourceScope,
   ServiceDeniedError,
-  type Session,
   sessionResource,
 } from "@valethq/sdk";
 import { compactSession } from "./compact";
 import type { Env } from "./env";
 import { forkSession } from "./fork";
 import { resolveModel } from "./model";
-import { moveDenied, moveSession } from "./move";
+import { descendants, moveDenied, moveSession } from "./move";
 import type { RunQueue } from "./queue";
 
 /** The provider's own caller combined with the subject the consuming plugin delegated. */
@@ -46,17 +45,11 @@ const operational = async <T>(fn: () => Promise<T>): Promise<T> => {
     if (/^unknown (session|message|project)/.test(message) || /has no messages/.test(message))
       throw new AgentOperationError("not_found", message);
     if (/turn is running/.test(message)) throw new AgentOperationError("busy", message);
+    if (/session tree spans projects/.test(message)) throw new AgentOperationError("conflict", message);
     if (/already in that project/.test(message)) throw new AgentOperationError("bad_request", message);
     throw error;
   }
 };
-
-function descendants(store: Env["ctx"]["store"], session: Session): Session[] {
-  const children = store.sessions
-    .list({ projectId: session.projectId })
-    .filter((s) => s.parentSessionId === session.id);
-  return children.flatMap((child) => [child, ...descendants(store, child)]);
-}
 
 /** agent@1: session operations any consumer can use without naming this provider. */
 export function provideAgent(env: Env, queue: RunQueue): void {
@@ -129,13 +122,9 @@ export function provideAgent(env: Env, queue: RunQueue): void {
         if (!source) throw new AgentOperationError("not_found", "unknown session");
         const denied = moveDenied(ctx, effective, ctx.store, source, projectId);
         if (denied) throw new ServiceDeniedError(denied.reason);
-        const { activeRunId, queued } = queue.snapshot(sessionId);
         const tree = descendants(ctx.store, source);
-        const moved = await moveSession(
-          storeFor(env, subject),
-          sessionId,
-          projectId,
-          activeRunId !== undefined || queued > 0 || queue.compacting(sessionId),
+        const moved = await moveSession(storeFor(env, subject), sessionId, projectId, (s) =>
+          queue.hasWork(s.id),
         );
         for (const session of [source, ...tree]) {
           await env.agents.drop(session.id);

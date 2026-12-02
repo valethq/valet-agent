@@ -81,7 +81,7 @@ function rig(opts: { children?: { id: string; parentSessionId: string }[]; scope
   };
   registerHttp(
     { ctx, catalog: { providers: async () => [] }, lastUsage: new Map() } as unknown as Env,
-    { snapshot: () => ({ queued: 0 }) } as unknown as RunQueue,
+    { hasWork: () => false } as unknown as RunQueue,
   );
   const route = (key: string): Route => {
     const found = routes.get(key);

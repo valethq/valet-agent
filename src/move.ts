@@ -15,7 +15,7 @@ function childrenOf(store: Store, session: Session): Session[] {
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
-function descendants(store: Store, session: Session): Session[] {
+export function descendants(store: Store, session: Session): Session[] {
   return childrenOf(store, session).flatMap((child) => [child, ...descendants(store, child)]);
 }
 
@@ -43,14 +43,14 @@ export async function moveSession(
   store: Store,
   sessionId: string,
   projectId: string,
-  busy: boolean,
+  busy: (session: Session) => boolean,
 ): Promise<Session> {
   const source = store.sessions.get(sessionId);
   if (!source) throw new Error("unknown session");
   if (!store.projects.get(projectId)) throw new Error("unknown project");
   if (source.projectId === projectId) throw new Error("the session is already in that project");
   const tree = descendants(store, source);
-  if (busy || source.status === "running" || tree.some((s) => s.status === "running"))
+  if ([source, ...tree].some((s) => s.status === "running" || busy(s)))
     throw new Error("a turn is running; move once it finishes");
   const moved = await store.sessions.move(sessionId, projectId);
   if ("cancelled" in moved) throw new Error(`move refused: ${moved.cancelReason ?? "cancelled"}`);

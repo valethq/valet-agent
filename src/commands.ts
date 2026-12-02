@@ -74,13 +74,7 @@ const COMMANDS: Record<string, Command> = {
     const denied = moveDenied(env.ctx, caller, store, source, project.id);
     if (denied) return `Move denied: ${denied.reason}`;
     const from = store.projects.get(source.projectId)?.name ?? "another project";
-    const { activeRunId, queued } = queue.snapshot(sessionId);
-    const moved = await moveSession(
-      storeFor(env, caller),
-      sessionId,
-      project.id,
-      activeRunId !== undefined || queued > 0,
-    );
+    const moved = await moveSession(storeFor(env, caller), sessionId, project.id, (s) => queue.hasWork(s.id));
     await postReply(env, moved.id, `Moved here from ${from}.`);
     return undefined;
   },

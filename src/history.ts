@@ -95,6 +95,7 @@ export async function historyNote(
   const preceding = entries.filter(
     ({ message }) =>
       message.status !== "streaming" &&
+      !(message.status === "interrupted" && (message.role === "user" || message.role === "system")) &&
       (runId === undefined || message.runId !== runId) &&
       message.seq !== triggerSeq,
   );

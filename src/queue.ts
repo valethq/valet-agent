@@ -12,6 +12,7 @@ interface SessionQueue {
   active?: Active;
   pending: Job[];
   draining: boolean;
+  dropping?: Promise<void>;
 }
 
 export class RunQueue {
@@ -154,6 +155,13 @@ export class RunQueue {
     return this.#compacting.has(sessionId);
   }
 
+  hasWork(sessionId: string): boolean {
+    const queue = this.#queues.get(sessionId);
+    return (
+      this.compacting(sessionId) || !!queue?.active || !!queue?.dropping || (queue?.pending.length ?? 0) > 0
+    );
+  }
+
   /** agent@1 cancel: drops queued input and hard-cancels the active run. */
   async cancelSession(
     sessionId: string,
@@ -163,21 +171,33 @@ export class RunQueue {
     if (!queue) return { droppedInputIds: [] };
     const dropped = queue.pending.map((job) => job.message.id);
     queue.pending = [];
-    for (const inputId of dropped) for (const fn of this.#listeners) fn({ sessionId, messageId: inputId });
-    const active = queue.active;
-    if (!active) return { droppedInputIds: dropped };
-    const { runId } = active;
-    if (runId === undefined) {
-      active.controller.abort();
-      return { droppedInputIds: dropped };
-    }
+    const dropping = Promise.all([
+      queue.dropping,
+      ...dropped.map((id) => this.#env.ctx.store.messages.complete(id, "interrupted")),
+    ]).then(() => undefined);
+    queue.dropping = dropping;
+    void dropping.catch(() => undefined);
     try {
-      await this.#env.ctx.store.runs.cancel(runId, by);
-      active.controller.abort();
-      return { cancelledRunId: runId, droppedInputIds: dropped };
-    } catch (error) {
-      this.#env.ctx.log.warn("run cancel refused", { runId, error: String(error) });
-      return { droppedInputIds: dropped };
+      const active = queue.active;
+      let cancelledRunId: string | undefined;
+      if (active) {
+        const { runId } = active;
+        if (runId === undefined) active.controller.abort();
+        else {
+          try {
+            await this.#env.ctx.store.runs.cancel(runId, by);
+            active.controller.abort();
+            cancelledRunId = runId;
+          } catch (error) {
+            this.#env.ctx.log.warn("run cancel refused", { runId, error: String(error) });
+          }
+        }
+      }
+      await dropping;
+      return { ...(cancelledRunId ? { cancelledRunId } : {}), droppedInputIds: dropped };
+    } finally {
+      if (queue.dropping === dropping) queue.dropping = undefined;
+      for (const inputId of dropped) for (const fn of this.#listeners) fn({ sessionId, messageId: inputId });
     }
   }
 
@@ -187,9 +207,9 @@ export class RunQueue {
     await this.#setStatus(sessionId, "running");
     try {
       while (queue.pending.length > 0) {
-        const compacting = this.#compacting.get(sessionId);
-        if (compacting) {
-          await compacting;
+        const waiting = queue.dropping ?? this.#compacting.get(sessionId);
+        if (waiting) {
+          await waiting.catch(() => undefined);
           continue;
         }
         const job = queue.pending.shift();

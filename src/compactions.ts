@@ -1,11 +1,12 @@
-import type {
-  AgentProvider,
-  ModelContent,
-  ModelInfo,
-  ModelOptions,
-  ModelProvider,
-  ModelRef,
-  Store,
+import {
+  AgentOperationError,
+  type AgentProvider,
+  type ModelContent,
+  type ModelInfo,
+  type ModelOptions,
+  type ModelProvider,
+  type ModelRef,
+  type Store,
 } from "@valethq/sdk";
 import { runOptions } from "./catalog";
 import type { Env } from "./env";
@@ -74,6 +75,7 @@ async function summarize(
   sessionId: string,
   transcript: string,
   signal: AbortSignal,
+  system: string,
 ): Promise<string> {
   // spec-gap: only finish "stop" is a summary; cancelled, length, and a missing finish are failures.
   if (signal.aborted) throw new Error("summary cancelled");
@@ -82,7 +84,7 @@ async function summarize(
   const req = {
     model,
     ...options,
-    system: SUMMARY_SYSTEM,
+    system,
     messages: [{ role: "user" as const, content: [{ type: "text" as const, text: transcript }] }],
     tools: [],
     meta: { sessionId, runId: "compaction" },
@@ -112,19 +114,24 @@ export function compactWithValet(
   sessionId: string,
   reason: "auto" | "manual",
   signal: AbortSignal,
+  instructions?: string,
 ): Promise<void> {
+  const window =
+    Number.isFinite(info.contextWindow) && info.contextWindow > 0
+      ? Math.min(120_000, Math.floor(info.contextWindow * 2))
+      : 120_000;
+  const guidance = instructions?.trim();
+  if (guidance && guidance.length > Math.min(8_000, window / 4))
+    throw new AgentOperationError("bad_request", "compaction instructions are too long for this model");
+  const system = guidance ? `${SUMMARY_SYSTEM}\n\nUser's summary instructions:\n${guidance}` : SUMMARY_SYSTEM;
+  const chars = Math.max(256, window - system.length);
   return env.ctx.scopes.get("context").compact({
     sessionId,
     reason,
     async summarize(transcript) {
       const options = runOptions(ref, info);
-      const window =
-        Number.isFinite(info.contextWindow) && info.contextWindow > 0
-          ? Math.min(120_000, Math.floor(info.contextWindow * 2))
-          : 120_000;
-      const chars = Math.max(256, window - SUMMARY_SYSTEM.length);
       if (transcript.length <= chars)
-        return summarize(provider, ref.model, options, sessionId, transcript, signal);
+        return summarize(provider, ref.model, options, sessionId, transcript, signal, system);
       let summary = "";
       let from = 0;
       while (from < transcript.length) {
@@ -144,6 +151,7 @@ export function compactWithValet(
           sessionId,
           carry + transcript.slice(from, end),
           signal,
+          system,
         );
         from = end;
       }

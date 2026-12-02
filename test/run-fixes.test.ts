@@ -60,6 +60,7 @@ describe("summary finish", () => {
     const transcript = "A long first line.\n".repeat(400) + "final line";
     const model = {
       async *stream(req: InferenceRequest) {
+        expect(req.system).toContain("Focus on decisions.");
         const content = (req.messages[0]?.content ?? [])[0];
         if (content?.type === "text") inputs.push(content.text);
         yield { type: "text-delta", text: `summary ${inputs.length}` };
@@ -78,7 +79,16 @@ describe("summary finish", () => {
         },
       },
     } as unknown as Env;
-    await compactWithValet(env, model, REF, INFO, "s", "manual", new AbortController().signal);
+    await compactWithValet(
+      env,
+      model,
+      REF,
+      INFO,
+      "s",
+      "manual",
+      new AbortController().signal,
+      "Focus on decisions.",
+    );
     expect(inputs.length).toBeGreaterThan(1);
     expect(inputs.every((input) => input.length <= INFO.contextWindow * 2)).toBe(true);
     expect(inputs[1]).toStartWith("Earlier summary:\nsummary 1");
@@ -431,6 +441,7 @@ function setupAgent(
   const env = {
     interactions: new Interactions(),
     ctx: {
+      events: { emit: async () => ({ cancelled: true }) },
       scopes: {
         get: () => ({
           preamble: async () => "Restored instructions",
@@ -462,6 +473,7 @@ function setupAgent(
   } as unknown as Env;
   const rc = {
     sessionId: "s",
+    caller: { plugin: "fixture" },
     content: [{ type: "text", text: "hi" }],
     signal,
     store: { messages: { list: () => [] } },
@@ -476,6 +488,26 @@ function setupAgent(
 }
 
 describe("agent run", () => {
+  test("policy refusal resolves a provider permission request without a cancel callback", async () => {
+    const choices: unknown[] = [];
+    const harness = setupAgent(async function* () {
+      yield {
+        type: "interaction",
+        request: {
+          kind: "permission",
+          title: "Confirm",
+          options: [{ id: "reject_once", label: "Deny", tone: "deny" }],
+        },
+        respond: (choice) => {
+          choices.push(choice);
+        },
+      };
+      yield { type: "finish", reason: "stop" };
+    });
+    expect(await harness.run()).toMatchObject({ status: "stop" });
+    expect(choices).toEqual([{ type: "option", optionId: "reject_once" }]);
+  });
+
   test("a replacement native session receives the preamble even on a resumed turn", async () => {
     const harness = setupAgent(
       async function* (input) {

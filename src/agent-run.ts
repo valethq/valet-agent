@@ -1,4 +1,4 @@
-import type { AgentProvider, ModelInfo } from "@valethq/sdk";
+import type { AgentEvent, AgentProvider, ModelInfo } from "@valethq/sdk";
 import { CompactionRecorder, compactionNote, harnessCompactions } from "./compactions";
 import type { Env } from "./env";
 import { historyNote } from "./history";
@@ -7,6 +7,15 @@ import type { ModelRef } from "./model";
 import type { Outcome, RunCtx } from "./run-types";
 import { legacyPermissionResponse } from "./interactions";
 import { emitToolCall } from "./tools";
+
+async function refusePermission(event: Extract<AgentEvent, { type: "interaction" }>): Promise<void> {
+  if (event.cancel) {
+    event.cancel();
+    return;
+  }
+  const optionId = event.request.options?.find((option) => option.tone === "deny")?.id ?? "deny";
+  await event.respond({ type: "option", optionId });
+}
 
 /** Runs one agent turn with the session's tools bound to this run. */
 export async function runAgent(
@@ -147,7 +156,7 @@ async function promptAgent(
               input: ev.request.detail ?? { title: ev.request.title },
             });
             if (gate.cancelled) {
-              ev.cancel?.();
+              await refusePermission(ev);
               rc.parts.update(callId, { status: "denied" });
               break;
             }

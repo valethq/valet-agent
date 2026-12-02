@@ -41,7 +41,7 @@ export async function compactSession(
     if (!provider) throw new AgentOperationError("unsupported", `no inference provider "${ref.provider}"`);
 
     if (provider.kind === "model") {
-      await compactWithValet(env, provider, ref, info, sessionId, reason, signal);
+      await compactWithValet(env, provider, ref, info, sessionId, reason, signal, instructions);
       return { ref, info };
     }
     const outcome = await compactHarness(

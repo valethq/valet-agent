@@ -129,6 +129,7 @@ function rig(opts: { messages?: number } = {}): Rig {
   const queue = {
     snapshot: () => ({ pendingInputs: [], ...rigged.snapshot }),
     compacting: () => false,
+    hasWork: () => !!rigged.snapshot?.activeRunId,
     cancelSession: async () => ({ droppedInputIds: [] }),
     beginCompact: async () => () => undefined,
     postReply: (...args: Parameters<RunQueue["postReply"]>) => new RunQueue(env).postReply(...args),
@@ -227,6 +228,13 @@ describe("agent@1 provider", () => {
     await expect(rigged.runtime(owner()).fork("ses_1", { subject: subject("guest") })).rejects.toBeInstanceOf(
       ServiceDeniedError,
     );
+  });
+
+  test("fork reports an unknown destination as not_found", async () => {
+    const agent = rig().runtime(owner());
+    await expect(agent.fork("ses_1", { subject: subject(), projectId: "missing" })).rejects.toMatchObject({
+      code: "not_found",
+    });
   });
 
   test("fork reports an empty chat as not_found", async () => {

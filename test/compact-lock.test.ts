@@ -39,14 +39,26 @@ describe("beginCompact", () => {
   });
 
   test("cancel can drop a job waiting on a compaction lock", async () => {
+    const state: [string, string][] = [];
     const q = new RunQueue({
-      ctx: { config: {}, store: { sessions: { get: () => undefined } } },
+      ctx: {
+        config: {},
+        store: {
+          sessions: { get: () => undefined },
+          messages: {
+            complete: async (id: string, status: string) => {
+              state.push([id, status]);
+            },
+          },
+        },
+      },
     } as unknown as Env);
     const release = await q.beginCompact("ses");
     q.enqueue({ sessionId: "ses", message: { id: "input" } } as Job);
     await Bun.sleep(0);
     expect(q.snapshot("ses").pendingInputs).toEqual([{ inputId: "input" }]);
     expect(await q.cancelSession("ses", "owner")).toEqual({ droppedInputIds: ["input"] });
+    expect(state).toEqual([["input", "interrupted"]]);
     release();
     await Bun.sleep(0);
     expect(q.snapshot("ses").pendingInputs).toEqual([]);
